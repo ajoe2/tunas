@@ -4,6 +4,33 @@ All notable changes to `tunas` are documented here in Keep a Changelog format, a
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-24
+
+Fixes from comparing `.hy3` files with the SDIF exports of the same 1,869 Pacific Swimming meets.
+
+### Added
+- **`Session.SEMI_FINALS`** (`read_hy3` only): SDIF has no semi-final round.
+- **`MeetResult.scratched_final`** (`read_hy3` only): `True` for a prelim or semi-final whose swimmer or squad qualified, then scratched the next round.
+- **Relay events**: 100-yard/meter free and medley relays, and single-stroke relays (e.g. `Event.BREAST_200_RELAY_SCY`) with new `Stroke` members. `read_hy3` used to skip them. `read_cl2` now reads the 100 free and medley relays too, but SDIF has no code for single-stroke ones.
+- **Points and takeoff times**: `read_hy3` now fills `MeetResult.points` and `RelaySwim.takeoff_time`. The file repeats an event's points on every round; only the last round swum has them, so they add up correctly.
+- **Seeded entries files**: once an event is seeded, each entry has a line with its heat and lane and nothing else. `read_hy3` dropped these entries; they are now `ENTERED` swims with `heat` and `lane` set.
+
+### Changed
+- **Breaking — `read_hy3` statuses**: `.hy3` status `R` is a no-show, not a scratch, and `S` is a normal prelim whose swimmer scratched the final, not an exhibition swim.
+  - A swim that never happened is now `NS`, or `SCR` if its entry was marked as scratched. It was always `SCR`.
+  - A status `S` prelim is now `OK` with `scratched_final=True`. It was `EXHIBITION`.
+  - `EXHIBITION` now comes from the file's exhibition flag, which was not read.
+  - **Migration**: code that looked for `EXHIBITION` prelims to find scratched finals should use `scratched_final`. Code that counted `SCR` as no-shows should use `NS`.
+- **Breaking — `read_hy3` sessions**: round `S` is a semi-final, so it is now `SEMI_FINALS` instead of `SWIM_OFFS`. Swim-offs are now `SWIM_OFFS` instead of `FINALS`, as in `read_cl2`.
+- **`Event` order**: the 100 free and medley relays come before the 200s of the same course, and the single-stroke relays come last.
+
+### Fixed
+- **`read_cl2` cut off fractions of points**: Hy-Tek writes a tie's `4.5` points as `  4.`, with the `50` in columns 151–152, so it read as `4`. The fraction is now added.
+- **`read_cl2` relays with individual stroke codes**: an old Hy-Tek export writes a free relay's stroke as `1` instead of `6`, and a medley's as `5` instead of `7`. The relay got an individual event, so reading a leg's `event` raised `ValueError`. It now gets the relay event.
+- **`read_hy3` split distances**: a finish could be placed short of the race distance, or splits could go backwards — in three quarters of long course 1500s, and wherever the pads missed a touch. A swim's splits are now placed together, and the finish tells how far apart they are. They match the distances in the `.cl2` for 99.65% of swims (99.3% before).
+- **`read_hy3` dropped results with no course**: some no-shows and disqualifications have a blank course. They now take the meet's course, or the seed's if the event isn't swum in the meet's.
+- **`read_hy3` cut off long text**: DQ reasons stopped at 48 characters, sanction numbers at 8, and club emails at 30. The full fields are now read.
+
 ## [0.7.0] — 2026-11-15
 
 ### Added
