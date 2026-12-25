@@ -4,6 +4,20 @@ All notable changes to `tunas` are documented here in Keep a Changelog format, a
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-25
+
+Fixes from comparing `.hy3` files with the Meet Manager databases they were exported from, and 485 Team Manager results files with their SDIF twins.
+
+### Fixed
+- **`read_cl2` rejected Team Manager files**: Team Manager leaves the split type blank, which raised a `ParseError`. The splits are now read as cumulative, with a `RECOVERED` warning. Team Manager also states the wrong distance between them, so their distances are worked out from the finish, as in `read_hy3`. They match the `.hy3` for 99.95% of swims.
+- **`read_hy3` rounds in Team Manager files**: `S` is a swim-off there, not a semi-final, and `I` is a semi-final. `I` was read as a final, with a warning.
+- **`read_hy3` splits that stop before the finish**: Team Manager can leave the finish out, and drops the end of a long race. The last split was then placed at the race distance. The swimmer's pace now tells where the splits are.
+- **`read_hy3` impossible splits**: a split of `99999.00` marks a timing fault. It was read as a time of 1666:39.00, and is now skipped.
+- **`read_hy3` backup times**: the first digit of an eight-character time was cut off.
+
+### Documentation
+- **`.hy3` format page**: it now covers every column that is filled in 3,259 results files, and most of what was inferred or unknown is confirmed. It also corrects the columns of the backup and watch times, and says that SDIF splits include the finish.
+
 ## [0.8.0] — 2026-12-24
 
 Fixes from comparing `.hy3` files with the SDIF exports of the same 1,869 Pacific Swimming meets.
