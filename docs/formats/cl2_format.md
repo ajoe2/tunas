@@ -479,7 +479,8 @@ reader), and each split's cumulative distance is its leg's start distance plus i
 offset (50/100/150/200/… for a 4×50). The leg start is tracked by a running leg index —
 seeded from each `F0` leg's number and advanced once per `G0` record — rather than by a
 running count of recorded splits, so a blank interior split or an unnamed final leg no
-longer shifts the later marks short. Some files emit a relay's `G0`s directly after the
+longer shifts the later marks short. Team Manager files differ (see
+[deviation 13](#7-how-real-cl2-files-deviate-from-the-spec)). Some files emit a relay's `G0`s directly after the
 `E0` with no `F0` legs (often with `NO SWIMMER NAME`); these still attach to the relay
 row.
 
@@ -770,8 +771,10 @@ Every item here is a **measured fact** from the 2,190-file / 6,354,732-record co
 | 8 | **Alpha course alternative used** (`Y`/`L`/`S`) rather than the numeric `1`/`2`/`3`. | B1 + all time-course fields |
 | 9 | **CP-1252 encoding** (not 7-bit ASCII) and **`.cl2`/`.sd3` extension** (spec says `.SD3`). | accented names throughout |
 | 10 | **Content can be partial** — some `.cl2` carry only a fraction of the swims in the sibling `.hy3` (e.g. a cl2 with 30 of 954 swims). | observed in pacswim batch |
-| 11 | **Hy-Tek splits the points field** — `4.5` is `␣␣4.` in the points field (`D0` 139–142, `E0` 96–99) and `50` in cols 151–152, which the spec leaves blank. `read_cl2` puts them back together. Other software writes `␣4.5` in the field itself. | 1.07 M Hy-Tek rows; matches the `.hy3` points |
+| 11 | **Meet Manager splits the points field** — `4.5` is `␣␣4.` in the points field (`D0` 139–142, `E0` 96–99) and `50` in cols 151–152, which the spec leaves blank. `read_cl2` puts them back together. Other software writes `␣4.5` in the field itself. | 1.07 M Hy-Tek rows; matches the `.hy3` points |
 | 12 | **Hy-Tek ends each line with a checksum** in cols 159–160: add up the bytes of cols 1–156, divide by 19 (whole number), add 211, then write the units digit before the tens digit. Cols 157–158 hold two flags, nearly always `NN` on `D0` and `␣N` on other records (meaning unknown). USA Swimming's SWIMS exports have digits there that don't follow this rule. | every line of 1,982 Hy-Tek files (5.9 M) |
+| 13 | **Team Manager's splits don't say where they are** — its `G0` leaves the split type (col 63) blank and always states twice the pool's length as the split distance (cols 59–62): `100` in a 50 m pool, otherwise `50`. Most splits are really 50 apart. A split that wasn't recorded is `0.00`, and a relay's splits come in one run straight after the `E0`. `read_cl2` works out the distances [as for `.hy3`](hy3_format.md#finding-a-splits-distance). | all 487,790 swims with splits in 485 Michigan files; the result matches the `.hy3` for 99.95% |
+| 14 | **Team Manager's results lose some data** — time trials and semi-finals have no time, and points lose their fraction (`11.5` becomes `11`). The lead-off leg of a relay can appear as an ordinary swim in the relay's event. | same 485 files, against their `.hy3` |
 
 **Things that do *not* deviate** (verified, to forestall guesses): records are exactly 160
 data chars + CRLF; `A0` is first and `Z0` last; the **Z0 "# D records" count matches the

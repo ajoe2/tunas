@@ -16,9 +16,9 @@ from typing import ClassVar, TypedDict
 
 from tunas._parser.checksum import RECORD_WIDTH as HY3_RECORD_WIDTH
 from tunas._parser.diagnostics import IssueKind, Severity
-from tunas._parser.engine import _BaseEngine
+from tunas._parser.engine import _BaseEngine, split_recorded
 from tunas._parser.fields import Record, decimal_value, time_value
-from tunas._parser.state import Hy3Entry, Hy3RelayEntry, Hy3Split, Hy3State
+from tunas._parser.state import Hy3Entry, Hy3RelayEntry, Hy3State, PendingSplit
 from tunas.enums import (
     AttachStatus,
     Course,
@@ -27,7 +27,6 @@ from tunas.enums import (
     ResultStatus,
     Session,
     Sex,
-    SplitType,
     Stroke,
 )
 from tunas.event import Event
@@ -71,12 +70,19 @@ _EVENT_SEX: dict[str, Sex] = {
     "X": Sex.MIXED,
 }
 
-# E2/F2 round letter (col 3) -> Session. Team Manager "Exported Results" files (A1
-# `09`) write `T` for a single timed swim, which is read as a (timed) final.
+# E2/F2 round letter (col 3) -> Session.
 _ROUND: dict[str, Session] = {
     "P": Session.PRELIMS,
     "S": Session.SEMI_FINALS,
     "F": Session.FINALS,
+}
+# Team Manager's own letters, in its "Exported Results" files (A1 `09`): there `S` is a
+# swim-off. `T` is a time trial, which is read as a (timed) final.
+_TEAM_MANAGER_ROUND: dict[str, Session] = {
+    "P": Session.PRELIMS,
+    "I": Session.SEMI_FINALS,
+    "F": Session.FINALS,
+    "S": Session.SWIM_OFFS,
     "T": Session.FINALS,
 }
 # Rounds in the order they are swum: an event's points belong to the last one.
@@ -114,8 +120,8 @@ _IGNORED = {"C2", "C4", "C5", "C6", "C7", "C8"}
 _ENTRY_RESULT = "E2"
 _RELAY_ENTRY_FOLLOWERS = {"F2", "F3"}
 
-# Backup/watch-time start columns on E2/F2 (each 7 wide).
-_BACKUP_COLS = (38, 46, 54)
+# Backup/watch-time start columns on E2/F2 (each 8 wide).
+_BACKUP_COLS = (37, 45, 53)
 
 # F2 start column (each 5 wide) of a leg's takeoff time: the lead-off swimmer's
 # reaction time, then the three exchanges.
@@ -139,27 +145,6 @@ _FIRST_SPLIT_COL = 3
 # meters (long course included), otherwise one of these.
 _SPLIT_UNITS = (6.25, 12.5, 25.0, 50.0)
 _USUAL_SPLIT_UNIT = 25.0
-
-
-def _find_finish(event: Event, counters: list[int], splits: list[Hy3Split]) -> tuple[int, float]:
-    """The index of a swim's finish among its splits, and the distance one counter is worth.
-
-    The last split is the finish, at the race distance, which gives the unit. When a
-    timing system ran on after the race, the finish time also appears earlier, so the
-    first split that has it and gives a possible unit wins.
-    """
-    # In a 25-length pool, a system that counts 50s has odd counters. A 50 from even
-    # ones means that the pads missed the last touches.
-    no_fifties = event.course is not Course.LCM and all(c % 2 == 0 for c in counters)
-    last = splits[-1]
-    for i, split in enumerate(splits):
-        is_finish = split is last or (isinstance(split.time, Time) and split.time == last.time)
-        if not is_finish or not counters[i]:
-            continue
-        unit = event.distance / counters[i]
-        if unit in _SPLIT_UNITS and not (unit == 50 and no_fifties):
-            return i, unit
-    return len(splits) - 1, _USUAL_SPLIT_UNIT
 
 
 # F3 athlete layout: up to eight 13-char slots starting at column 3.
@@ -315,11 +300,14 @@ class _Hy3Engine(_BaseEngine):
     def _session(self, rec: Record, entry: Hy3Entry | Hy3RelayEntry) -> Session:
         """Map the E2/F2 round letter (col 3) to a session, defaulting to finals.
 
-        A swim-off is its own event, so its round is `F`; the entry's event type
-        (E1/F1 col 96) tells it apart.
+        In Meet Manager a swim-off is its own event, so its round is `F`; the entry's
+        event type (E1/F1 col 96) tells it apart. Team Manager leaves that column blank
+        and gives the swim-off its own letter.
         """
+        file_type = self.source_file.hy3_file_type if self.source_file else None
+        from_team_manager = file_type is Hy3FileType.EXPORTED_RESULTS
         raw = rec.raw(3, 1).strip().upper()
-        session = _ROUND.get(raw)
+        session = (_TEAM_MANAGER_ROUND if from_team_manager else _ROUND).get(raw)
         if session is None:
             if raw:
                 self._warn(
@@ -346,7 +334,7 @@ class _Hy3Engine(_BaseEngine):
         return None if val is None or val == open_sentinel else val
 
     def _backup_times(self, rec: Record) -> tuple[Time, ...]:
-        return tuple(t for c in _BACKUP_COLS if (t := self._hy3_time(rec, c, 7)) is not None)
+        return tuple(t for c in _BACKUP_COLS if (t := self._hy3_time(rec, c, 8)) is not None)
 
     def _outcome(self, rec: Record, entry: Hy3Entry | Hy3RelayEntry) -> _Outcome:
         """Parse the result fields shared by `E2` and `F2`."""
@@ -900,9 +888,9 @@ class _Hy3Engine(_BaseEngine):
                 )
                 continue
             tag, val = time_value(block[3:_SPLIT_WIDTH])
-            # A blank or `0.00` split was not recorded, but its counter still counts.
-            recorded = not (tag == "blank" or (isinstance(val, Time) and val.centiseconds == 0))
-            split = Hy3Split(rec, int(counter), recorded, val if recorded else None)
+            # A split that was not recorded still has a counter that counts.
+            recorded = tag != "blank" and split_recorded(val)
+            split = PendingSplit(rec, int(counter), recorded, val if recorded else None)
             st.pending_splits.append(split)
 
     def _flush_splits(self) -> None:
@@ -914,24 +902,18 @@ class _Hy3Engine(_BaseEngine):
         st.pending_splits = []
         result = self._current_result()
         assert result is not None  # `_h_g1` only buffers splits of a result
-        counters: list[int] = []
+        # Counters have two digits: after 99 they start over.
+        previous = 0
         for split in splits:
-            # Counters have two digits: after 99 they start over.
-            previous = counters[-1] if counters else 0
             counter = previous // 100 * 100 + split.counter
-            counters.append(counter if counter >= previous else counter + 100)
-
-        race = result.event.distance
-        finish, unit = _find_finish(result.event, counters, splits)
-        for i, split in enumerate(splits[: finish + 1]):
-            distance = race if i == finish else round(counters[i] * unit)
-            if not split.recorded or (i < finish and distance >= race):
-                continue
-            if result.splits and result.splits[-1].distance == distance:
-                continue  # some files write every split twice
-            self._append_split(
-                split.record, result.splits, distance, split.time, SplitType.CUMULATIVE
-            )
+            split.counter = previous = counter if counter >= previous else counter + 100
+        # In a 25-length pool, a system that counts 50s has odd counters. A 50 from even
+        # ones means that the pads missed the last touches.
+        no_fifties = result.event.course is not Course.LCM and all(
+            split.counter % 2 == 0 for split in splits
+        )
+        units = _SPLIT_UNITS[:-1] if no_fifties else _SPLIT_UNITS
+        self._place_splits(result, splits, units, _USUAL_SPLIT_UNIT)
 
     def _current_result(self) -> IndividualSwim | Relay | None:
         st = self.state

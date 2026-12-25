@@ -7,6 +7,7 @@ helpers; each format subclass supplies its state, record width and dispatch.
 from __future__ import annotations
 
 import datetime
+import math
 from collections import Counter
 from collections.abc import Iterable
 from enum import StrEnum
@@ -21,16 +22,48 @@ from tunas._parser.fields import (
     int_value,
     time_value,
 )
+from tunas._parser.state import PendingSplit
 from tunas.enums import Citizenship, Course, ResultStatus, Sex, SplitType, Stroke
 from tunas.event import Event
 from tunas.exceptions import ParseError
 from tunas.geography import Country
-from tunas.models import CitizenshipOrCountry, Meet, MeetResult, SourceFile, Split, Swimmer
+from tunas.models import (
+    CitizenshipOrCountry,
+    IndividualSwim,
+    Meet,
+    MeetResult,
+    Relay,
+    SourceFile,
+    Split,
+    Swimmer,
+)
 from tunas.time import Time
 
 # A byte-order mark as it reaches the first line: decoded (U+FEFF), or a UTF-8
 # BOM read with the default single-byte CP-1252 decoding, which makes it "ï»¿".
 _BOMS = ("﻿", "ï»¿")
+
+
+# Splits that aren't times: `0.00` if none was recorded, and `99999.00` for one too big
+# for a `.hy3` field, which a timing system's fault left behind.
+_NOT_A_SPLIT = (Time(0), Time(9_999_900))
+
+
+def split_recorded(val: Time | ResultStatus | None) -> bool:
+    """False for a split slot that holds a placeholder instead of a time."""
+    return val not in _NOT_A_SPLIT
+
+
+def _unit_by_pace(
+    race: int, time: Time, splits: list[PendingSplit], units: tuple[float, ...]
+) -> float | None:
+    """The unit that puts a swim's last split nearest to where its pace says it was."""
+    for split in reversed(splits):
+        if isinstance(split.time, Time) and split.counter and split.time < time:
+            counter = split.counter
+            distance = race * split.time.centiseconds / time.centiseconds
+            return min(units, key=lambda unit: abs(math.log(counter * unit / distance)))
+    return None
 
 
 class _BaseEngine:
@@ -363,6 +396,56 @@ class _BaseEngine:
                 f"stroke={stroke_display} course={course})",
             )
         return event
+
+    def _place_splits(
+        self,
+        result: IndividualSwim | Relay,
+        splits: list[PendingSplit],
+        units: tuple[float, ...],
+        usual_unit: float,
+    ) -> None:
+        """Add a swim's splits, working out the distance that one counter is worth.
+
+        The last split is the finish, at the race distance, so the unit is the race
+        distance over its counter. That has to be one of ``units``; if it isn't, touches
+        were missed and the unit is ``usual_unit``. When a timing system ran on after the
+        race, the finish time also appears earlier, so the first split that has it and
+        gives a possible unit wins.
+
+        Team Manager files can stop before the finish. The unit is then the one that fits
+        the swimmer's pace best.
+        """
+        race = result.event.distance
+        last = splits[-1]
+        finish: int | None = len(splits) - 1
+        unit = usual_unit
+        malformed = last.recorded and not isinstance(last.time, Time)
+        if result.time is not None and last.time != result.time and not malformed:
+            finish = None
+            unit = _unit_by_pace(race, result.time, splits, units) or usual_unit
+        else:
+            for i, split in enumerate(splits):
+                same_time = isinstance(split.time, Time) and split.time == last.time
+                if not (split is last or same_time) or not split.counter:
+                    continue
+                if race / split.counter in units:
+                    finish, unit = i, race / split.counter
+                    break
+        # Anything after the finish belongs to the next race.
+        for i, split in enumerate(splits if finish is None else splits[: finish + 1]):
+            distance = race if i == finish else round(split.counter * unit)
+            if not split.recorded or (i != finish and distance >= race):
+                continue
+            if result.splits and result.splits[-1].distance == distance:
+                continue  # some files write every split twice
+            self._append_split(
+                split.record,
+                result.splits,
+                distance,
+                split.time,
+                SplitType.CUMULATIVE,
+                column=split.column,
+            )
 
     def _append_split(
         self,

@@ -12,10 +12,10 @@ from tunas.time import Time
 
 __all__ = [
     "PendingIndividual",
+    "PendingSplit",
     "ParserState",
     "Hy3Entry",
     "Hy3RelayEntry",
-    "Hy3Split",
     "Hy3State",
 ]
 
@@ -28,6 +28,17 @@ class PendingIndividual:
     results: list[IndividualSwim]
     raw_line: str
     line_no: int
+
+
+@dataclass
+class PendingSplit:
+    """A split held until its swim's last one, which tells how far apart they are."""
+
+    record: Record
+    counter: int  # its number, in a unit the file doesn't give
+    recorded: bool  # False for a `0.00` placeholder
+    time: Time | ResultStatus | None  # None for a placeholder or a malformed time
+    column: str | None = None
 
 
 @dataclass
@@ -51,6 +62,9 @@ class ParserState:
     # Running 0-based leg index per relay session for G0 split-distance offsetting:
     # seeded from each F0 leg number, advanced once per G0 record (see cl2._h_g0).
     relay_split_index: dict[Session | None, int] = field(default_factory=dict)
+    # Team Manager splits (see cl2._h_g0) and the swim they belong to.
+    pending_splits: list[PendingSplit] = field(default_factory=list)
+    pending_splits_result: IndividualSwim | Relay | None = None
     last_result_kind: str | None = None  # "individual" | "relay"
 
     @property
@@ -95,16 +109,6 @@ class Hy3RelayEntry(_Hy3EntryBase):
 
 
 @dataclass
-class Hy3Split:
-    """One `G1` slot, held until the swim's last slot tells what a counter unit is worth."""
-
-    record: Record
-    counter: int
-    recorded: bool  # False for a `0.00` placeholder
-    time: Time | ResultStatus | None  # None for a placeholder or a malformed time
-
-
-@dataclass
 class Hy3State:
     """Mutable assembly state for the current `.hy3` meet."""
 
@@ -122,7 +126,7 @@ class Hy3State:
     # The current relay's takeoff times (from its `F2`), for the `F3` legs that follow.
     relay_takeoffs: dict[RelayLegOrder, int] = field(default_factory=dict)
     last_result_kind: str | None = None  # "individual" | "relay"
-    pending_splits: list[Hy3Split] = field(default_factory=list)
+    pending_splits: list[PendingSplit] = field(default_factory=list)
     # The result holding each entry's points, keyed by club, competitor and event.
     scored: dict[tuple[object, ...], MeetResult] = field(default_factory=dict)
 

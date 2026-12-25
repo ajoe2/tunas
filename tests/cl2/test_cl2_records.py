@@ -15,10 +15,14 @@ from tunas import (
     Event,
     FileType,
     IssueKind,
+    ParseError,
     RelayLegOrder,
     ResultStatus,
     Session,
+    Severity,
+    SplitType,
     State,
+    Time,
 )
 
 
@@ -380,6 +384,79 @@ def test_g0_splits_after_d0() -> None:
     assert [str(s.time) for s in finals.splits] == ["29.00", "1:00.00"]
     assert finals.splits[0].distance == 50
     assert finals.splits[1].distance == 100  # cumulative
+
+
+def _team_manager_g0(*times: str, course: str = "Y", seq: str = "1", session: str = "F") -> str:
+    """Team Manager's `G0`: no split type, and twice the pool's length as the distance."""
+    split_dist = "100" if course == "L" else "50"
+    return g0(split_type="", split_dist=split_dist, seq=seq, times=times, session=session)
+
+
+@pytest.mark.parametrize(
+    "dist,course,finals,times,distances",
+    [
+        ("200", "L", "2:10.00", ("31.00", "1:04.00", "1:37.00", "2:10.00"), [50, 100, 150, 200]),
+        ("400", "L", "4:30.00", ("1:05.00", "2:13.00", "3:22.00", "4:30.00"), [100, 200, 300, 400]),
+        ("100", "Y", "48.94", ("0.00", "23.70", "0.00", "48.94"), [50, 100]),  # a slot per 25
+        ("100", "Y", "58.12", ("58.12",), [100]),  # the 50 was missed
+        ("200", "Y", "2:10.00", ("31.00", "1:04.00"), [50, 100]),  # stops before the finish
+        ("100", "Y", "DQ", ("29.00", "1:01.00"), [50, 100]),  # no time to compare with
+    ],
+)
+def test_team_manager_split_distances(
+    dist: str, course: str, finals: str, times: tuple[str, ...], distances: list[int]
+) -> None:
+    swim = d0(dist=dist, finals=finals, finals_course=course)
+    archive = parse_lines([A0, B1, C1, swim, _team_manager_g0(*times, course=course), Z0])
+    splits = archive.meets[0].individual_swims[0].splits
+    assert [s.distance for s in splits] == distances
+    assert [str(s.time) for s in splits] == [t for t in times if t != "0.00"]
+    assert all(s.split_type is SplitType.CUMULATIVE for s in splits)
+    (warning,) = archive.report.warnings
+    assert warning.field == "split_type" and warning.severity is Severity.RECOVERED
+
+
+def test_team_manager_relay_splits_cover_the_whole_relay() -> None:
+    # They come straight after the `E0`, before the legs, and run on over two records.
+    times = [str(Time(i * 3000)) for i in range(1, 17)]
+    lines = [
+        *(A0, B1, C1, e0(dist="800", finals="8:00.00")),
+        _team_manager_g0(*times[:10]),
+        _team_manager_g0(*times[10:], seq="2"),
+        *(f0(uss=f"49AC52F6961{leg}", order_finals=str(leg)) for leg in range(1, 5)),
+        Z0,
+    ]
+    (relay,) = parse_lines(lines).meets[0].relays
+    assert [(s.distance, str(s.time)) for s in relay.splits] == [
+        (50 * i, time) for i, time in enumerate(times, start=1)
+    ]
+    assert [str(s.time) for s in relay.legs[3].splits] == ["30.00", "1:00.00", "1:30.00", "2:00.00"]
+
+
+def test_team_manager_splits_go_to_their_round() -> None:
+    lines = [
+        *(A0, B1, C1, d0(prelim="1:01.00", prelim_course="Y", finals="1:00.00")),
+        _team_manager_g0("29.50", "1:01.00", session="P"),
+        _team_manager_g0("29.00", "1:00.00"),  # and no `Z0`: the file ends here
+    ]
+    swims = parse_lines(lines).meets[0].individual_swims
+    assert {s.session: [str(split.time) for split in s.splits] for s in swims} == {
+        Session.PRELIMS: ["29.50", "1:01.00"],
+        Session.FINALS: ["29.00", "1:00.00"],
+    }
+
+
+def test_team_manager_malformed_split_time() -> None:
+    archive = parse_lines([A0, B1, C1, d0(), _team_manager_g0("29.00", "bad"), Z0])
+    splits = archive.meets[0].individual_swims[0].splits
+    assert [(s.distance, s.time and str(s.time)) for s in splits] == [(50, "29.00"), (100, None)]
+    (warning,) = archive.report.warnings_for(field="split_time")
+    assert warning.kind is IssueKind.MALFORMED and warning.column == "72/8"
+
+
+def test_team_manager_splits_in_strict_mode() -> None:
+    with pytest.raises(ParseError, match="missing split_type"):
+        parse_lines([A0, B1, C1, d0(), _team_manager_g0("29.00", "1:00.00"), Z0], strict=True)
 
 
 def test_g0_relay_splits_on_relay_row_cumulative() -> None:

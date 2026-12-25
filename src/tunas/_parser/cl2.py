@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import ClassVar, TypedDict
 
 from tunas._parser.diagnostics import IssueKind, Severity
-from tunas._parser.engine import _BaseEngine
+from tunas._parser.engine import _BaseEngine, split_recorded
 from tunas._parser.fields import (
     RECORD_WIDTH,
     Record,
@@ -22,7 +22,7 @@ from tunas._parser.fields import (
     time_value,
 )
 from tunas._parser.names import parse_name
-from tunas._parser.state import ParserState, PendingIndividual
+from tunas._parser.state import ParserState, PendingIndividual, PendingSplit
 from tunas.enums import (
     Affiliation,
     AttachStatus,
@@ -55,7 +55,6 @@ from tunas.models import (
     Relay,
     RelaySwim,
     SourceFile,
-    Split,
     Swimmer,
     SwimmerContact,
     SwimmerRegistration,
@@ -102,6 +101,10 @@ _POINT_HUNDREDTHS_COL = 151
 _SPLITS_PER_RECORD = 10
 _SPLIT_WIDTH = 8
 _FIRST_SPLIT_COL = 64
+# How far apart a Team Manager file's splits can be (see `_h_g0`): usually 50.
+_TEAM_MANAGER_SPLIT_UNITS = (12.5, 25.0, 50.0)
+_TEAM_MANAGER_LONG_COURSE_UNITS = (*_TEAM_MANAGER_SPLIT_UNITS, 100.0, 200.0)
+_USUAL_TEAM_MANAGER_UNIT = 50.0
 
 
 @dataclass(frozen=True)
@@ -207,6 +210,7 @@ class _Cl2Engine(_BaseEngine):
         self.state = None
 
     def _finish_file(self) -> None:
+        self._flush_splits()
         self._commit_pending()
 
     def _feed(self, raw: str, line_no: int) -> None:
@@ -218,6 +222,8 @@ class _Cl2Engine(_BaseEngine):
             return
         self.file_counts[rec.type] += 1
 
+        if rec.type != "G0":
+            self._flush_splits()
         if rec.type not in _CONTINUATION and self.state and self.state.pending_individual:
             self._commit_pending()
 
@@ -1046,12 +1052,27 @@ class _Cl2Engine(_BaseEngine):
             )
             seq = 1
         increment = self._require_int(rec, 59, 4, "split_distance", "59/4")
-        split_type = self._require_code(rec, 63, 1, SplitType, "split_type", "63/1")
+        split_type: SplitType | None = None
+        if rec.raw(63, 1).strip():
+            split_type = self._require_code(rec, 63, 1, SplitType, "split_type", "63/1")
+        else:
+            self._warn(
+                rec,
+                "split_type",
+                "63/1",
+                "M1",
+                Severity.RECOVERED,
+                IssueKind.MISSING,
+                "missing split_type; distances worked out from the finish",
+            )
         session = self._code(rec, 144, 1, Session, "session", "144/1", None)
 
-        target_splits = self._g0_target(rec, session)
-        if target_splits is None:
+        result = self._g0_result(session)
+        if result is None:
             self._skip_orphan(rec, "G0 splits could not be attached to a swim")
+            return
+        if split_type is None:
+            self._hold_splits(rec, seq, result)
             return
         is_relay = st.last_result_kind == "relay"
         base = (seq - 1) * _SPLITS_PER_RECORD
@@ -1072,7 +1093,46 @@ class _Cl2Engine(_BaseEngine):
             if tag == "blank":
                 continue  # a later slot may still hold a real time
             distance = leg_offset + increment * (base + j + 1)
-            self._append_split(rec, target_splits, distance, val, split_type, column=f"{start}/8")
+            self._append_split(rec, result.splits, distance, val, split_type, column=f"{start}/8")
+
+    def _hold_splits(self, rec: Record, seq: int, result: IndividualSwim | Relay) -> None:
+        """Buffer a Team Manager `G0` until the swim's last one (see `_flush_splits`).
+
+        Team Manager leaves the split type blank and gives twice the pool's length as
+        the split distance, however far apart the splits are. They are cumulative, with
+        `0.00` for one that wasn't recorded, and a relay's run on through all its legs.
+        """
+        st = self.state
+        assert st is not None
+        if st.pending_splits_result is not result:
+            self._flush_splits()
+        st.pending_splits_result = result
+        for j in range(_SPLITS_PER_RECORD):
+            start = _FIRST_SPLIT_COL + j * _SPLIT_WIDTH
+            tag, val = time_value(rec.raw(start, _SPLIT_WIDTH))
+            if tag == "blank":
+                continue
+            counter = (seq - 1) * _SPLITS_PER_RECORD + j + 1
+            recorded = split_recorded(val)
+            st.pending_splits.append(
+                PendingSplit(rec, counter, recorded, val if recorded else None, f"{start}/8")
+            )
+
+    def _flush_splits(self) -> None:
+        """Add the splits held for a swim, now that their distances can be told."""
+        st = self.state
+        if st is None:
+            return
+        splits, result = st.pending_splits, st.pending_splits_result
+        st.pending_splits, st.pending_splits_result = [], None
+        if not splits or result is None:
+            return
+        units = (
+            _TEAM_MANAGER_LONG_COURSE_UNITS
+            if result.event.course is Course.LCM
+            else _TEAM_MANAGER_SPLIT_UNITS
+        )
+        self._place_splits(result, splits, units, _USUAL_TEAM_MANAGER_UNIT)
 
     def _g0_relay(self, session: Session | None) -> Relay | None:
         """Resolve the relay a G0's splits belong to (by session, else finals/first)."""
@@ -1086,21 +1146,19 @@ class _Cl2Engine(_BaseEngine):
             or next(iter(st.current_relays.values()))
         )
 
-    def _g0_target(self, rec: Record, session: Session | None) -> list[Split] | None:
+    def _g0_result(self, session: Session | None) -> IndividualSwim | Relay | None:
+        """Resolve the swim a `G0`'s splits belong to."""
         st = self.state
         assert st is not None
         if st.last_result_kind == "relay":
             # Splits go on the relay row (as in `.hy3`), which also covers G0s that
             # follow the E0 with no F0 leg records.
-            relay = self._g0_relay(session)
-            return relay.splits if relay is not None else None
-        if st.last_result_kind == "individual":
-            if not st.current_individual_swims:
-                return None
+            return self._g0_relay(session)
+        if st.last_result_kind == "individual" and st.current_individual_swims:
             for r in st.current_individual_swims:
                 if session is not None and r.session is session:
-                    return r.splits
-            return st.current_individual_swims[0].splits
+                    return r
+            return st.current_individual_swims[0]
         return None
 
     def _h_z0(self, rec: Record) -> None:

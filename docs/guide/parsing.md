@@ -113,7 +113,7 @@ So are three enum values, which SDIF has no code for: [`ResultStatus`][tunas.Res
 - **Split distances**: A `.hy3` file doesn't store them, so they are [worked out](../formats/hy3_format.md#finding-a-splits-distance) from the race distance. They match the `.cl2` in 99.65% of swims.
 - **Takeoff times**: `RelaySwim.takeoff_time` is filled in when the timing system recorded it; the SDIF export of the same meet leaves it blank. A takeoff of `0.00` reads as `None`, since it usually means none was recorded.
 - **Seed times**: Populates both the original `seed_time`/`seed_course` and the converted-course fields. A `0.00` ("no time") seed reads as `seed_time=None` with `seed_course=None`, as an SDIF `NT` seed does, even though the `.hy3` record still carries a course letter.
-- **Team Manager exports**: Team Manager writes event sex `F` for women's/girls' events and round `T` for a single timed swim; these read as `Sex.FEMALE` and `Session.FINALS`.
+- **Team Manager exports**: Team Manager writes event sex `F` for women's/girls' events, which reads as `Sex.FEMALE`. It also has its own round letters: `S` is a swim-off, `I` a semi-final, and `T` a time trial, which reads as `Session.FINALS`. A relay's lead-off leg can be saved as an individual swim, whose `event_number` then ends in `L` (`64L` for relay `64`).
 - **Relay splits**: Parsed into `Relay.splits` as whole-relay cumulative splits. Individual splits attach to `IndividualSwim.splits` as usual. `0.00` placeholders are ignored.
 - **Swimmer IDs**: The 14-character `.hy3` member ID is `id_long`; `id_short` is its 12-character prefix, matching `read_cl2`.
 - **Club codes**: `Club.team_code` carries the LSC prefix (e.g. `PCSCSC`) to match `read_cl2`; the bare code is kept only when the `C1` record has no LSC.
@@ -314,7 +314,8 @@ Detailed structural contracts enforced by the parser:
 - *Captures:* Leg time, takeoff time, course (`*`), age/class, citizenship, preferred name. Spans prelims/finals, fanning out into one `RelaySwim` per session swum.
 
 **`G0` — Splits (Leaf)**
-- *M1 (fatal):* `"G0"` header, **sequence number**, **split distance**, **split type**.
+- *M1 (fatal):* `"G0"` header, **sequence number**, **split distance**, and an unknown **split type**.
+- *Blank split type:* Team Manager leaves it out, and gives the wrong split distance. The splits are read as cumulative, with a `RECOVERED` warning, and their distances are [worked out](../formats/hy3_format.md#finding-a-splits-distance) from the race distance.
 - *Attaches to:* the preceding `IndividualSwim`, or the preceding `Relay` row, matching the G0 session code (`P`/`F`/`S`).
 - *Blank slots:* An empty split slot is skipped (not treated as end-of-list), so a record that fills only a later slot — e.g. just the final cumulative time — still contributes that split, at the cumulative distance implied by its slot position.
 

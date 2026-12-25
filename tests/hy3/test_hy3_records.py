@@ -40,6 +40,14 @@ from tunas import (
 from tunas.event import Event
 
 _HEAD = [A1, B1_HY3, B2_HY3, C1_HY3]
+_A1_TEAM_MANAGER = hy3_rec(
+    (1, "A1"),
+    (3, "09"),
+    (5, "Exported Results"),
+    (30, "Hy-Tek, Ltd"),
+    (45, "Win-TM 7.0Ec"),
+    (59, "05012021"),
+)
 
 
 def _one_swim(**e2_kw: str) -> list[str]:
@@ -531,16 +539,28 @@ def test_e2_rounds(rnd: str, event_type: str, session: Session) -> None:
     assert archive.report.warnings == []
 
 
-def test_e2_round_t_is_a_timed_final() -> None:
-    # Team Manager "Exported Results" files mark a single timed swim with round `T`.
-    archive = parse_hy3_lines(_one_swim(rnd="T"))
-    swim = archive.meets[0].individual_swims[0]
-    assert swim.session is Session.FINALS and swim.status is ResultStatus.OK
-    assert not archive.report.warnings_for(field="round")
+@pytest.mark.parametrize(
+    "rnd,session",
+    [
+        ("P", Session.PRELIMS),
+        ("I", Session.SEMI_FINALS),
+        ("F", Session.FINALS),
+        ("S", Session.SWIM_OFFS),  # a semi-final in Meet Manager's files
+        ("T", Session.FINALS),  # time trial
+    ],
+)
+def test_team_manager_rounds(rnd: str, session: Session) -> None:
+    lines = [_A1_TEAM_MANAGER, *_HEAD[1:], d1(), e1(), e2(rnd=rnd), f1(), f2(rnd=rnd)]
+    archive = parse_hy3_lines(lines)
+    (meet,) = archive.meets
+    assert meet.individual_swims[0].session is session
+    assert meet.relays[0].session is session
+    assert archive.report.warnings == []
 
 
-def test_e2_unknown_round_warns_and_defaults_to_finals() -> None:
-    archive = parse_hy3_lines(_one_swim(rnd="Z"))
+@pytest.mark.parametrize("rnd", ["Z", "I", "T"])  # `I` and `T` are Team Manager's
+def test_e2_unknown_round_warns_and_defaults_to_finals(rnd: str) -> None:
+    archive = parse_hy3_lines(_one_swim(rnd=rnd))
     assert archive.meets[0].individual_swims[0].session is Session.FINALS
     assert archive.report.warnings_for(field="round", kind=IssueKind.UNKNOWN_CODE)
 
@@ -561,6 +581,12 @@ def test_e2_backup_times() -> None:
     )
     swim = archive.meets[0].individual_swims[0]
     assert [str(t) for t in swim.backup_times] == ["1:01.60", "1:01.70"]
+
+
+def test_e2_backup_time_fills_its_field() -> None:
+    # A faulty timer's reading can need all eight columns.
+    swim = parse_hy3_lines(_one_swim(watch1="12345.67")).meets[0].individual_swims[0]
+    assert [str(t) for t in swim.backup_times] == ["205:45.67"]
 
 
 # -- Points (E1, F1) -----------------------------------------------------------
@@ -941,6 +967,28 @@ def test_g1_placeholders_are_not_taken_for_the_finish() -> None:
     ]
     splits = parse_hy3_lines(lines).meets[0].individual_swims[0].splits
     assert [(s.distance, str(s.time)) for s in splits] == [(50, "31.00")]
+
+
+def test_g1_splits_that_stop_before_the_finish() -> None:
+    # Team Manager drops the splits past counter 99, so a 1500 counted in 12.5s stops at
+    # 1200. The swimmer's pace tells the unit.
+    entries = [(c, f"{c * 9}.00") for c in range(4, 100, 4)]
+    splits = _splits("1500", "1130.00", *entries, course="L")
+    assert [d for d, _ in splits] == list(range(50, 1250, 50))
+    # It can leave the finish out of a short race too, or a placeholder in its place.
+    assert _splits("50", "36.49", (2, "17.20")) == [(25, "17.20")]
+    assert _splits("100", "62.21", (2, "29.95"), course="L") == [(50, "29.95")]
+    assert _splits("200", "133.17", (2, "31.10"), (4, "0.00"), course="L") == [(50, "31.10")]
+
+
+def test_g1_no_usable_split() -> None:
+    # Slower than the whole race, so it says nothing about the pace.
+    assert _splits("50", "47.87", (2, "9440.00")) == []
+
+
+def test_g1_skips_a_time_too_big_for_the_field() -> None:
+    # A timing system's fault, written as `99999.00`.
+    assert _splits("100", "61.64", (2, "99999.00"), (4, "61.64")) == [(100, "1:01.64")]
 
 
 def test_g1_zero_counter_does_not_break_the_unit() -> None:

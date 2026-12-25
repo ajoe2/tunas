@@ -335,9 +335,9 @@ def e2(
         (13, status),
         (14, dqcode),
         (16, exhibition),
-        (38, watch1.rjust(7)),
-        (46, watch2.rjust(7)),
-        (54, watch3.rjust(7)),
+        (37, watch1.rjust(8)),
+        (45, watch2.rjust(8)),
+        (53, watch3.rjust(8)),
     )
 
 
