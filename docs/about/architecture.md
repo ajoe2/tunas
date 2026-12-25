@@ -49,7 +49,7 @@ advances. The engines live in the internal `_parser/` package and make one strea
 |---|---|
 | `engine.py` | `_BaseEngine` — the format-agnostic core shared by both readers: the streaming line loop, record sizing/padding, structured diagnostics, the typed field-coercion helpers, and the shared assembly helpers for event resolution and split appending. |
 | `cl2.py` | `_Cl2Engine(_BaseEngine)` — the SDIF engine: dispatches `A0`–`Z0`, holds the `SessionColumns` layouts, per-session result assembly, and the `Z0` count check. |
-| `hy3.py` | `_Hy3Engine(_BaseEngine)` — the Hy-Tek engine: dispatches records `A1` through `H2`, buffering entries (`E1`/`F1`) until their results (`E2`/`F2`). Parses confirmed fields only. |
+| `hy3.py` | `_Hy3Engine(_BaseEngine)` — the Hy-Tek engine: dispatches records `A1` through `H2`, buffering entries (`E1`/`F1`) until their results (`E2`/`F2`), and splits (`G1`) until the swim's last one. Parses confirmed fields only. |
 | `checksum.py` | The documented `.hy3` line-checksum algorithm and record dimensions (used to build test fixtures; not validated at parse time). |
 | `state.py` | `ParserState` (SDIF) and `Hy3State` — per-meet mutable context (current club/swimmer/relay, pending records), reset at every meet record. |
 | `fields.py` | Fixed-width field extraction: slicing `start/length` columns and coercing to `int` / `date` / `Time` / code enums, emitting diagnostics on failure. |

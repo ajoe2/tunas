@@ -85,7 +85,7 @@ meets, report = archive.meets, archive.report
 
 ### Supported records and fields
 
-`read_hy3` parses only the confirmed fields (marked **C**) documented in the [`.hy3` reference](../formats/hy3_format.md). It processes `A1`, `B1`/`B2`, `C1`/`C3`, `D1`, `E1`/`E2`, `F1`/`F2`/`F3`, `G1`, and `H1`/`H2` records. Known records with no confirmed field mapping (`C2`, the `C4`–`C7` coach/contact records, and `C8`) are skipped silently.
+`read_hy3` parses the main fields documented in the [`.hy3` reference](../formats/hy3_format.md), which also lists [what the reader leaves out](../formats/hy3_format.md#what-read_hy3-leaves-out). It processes `A1`, `B1`/`B2`, `C1`/`C3`, `D1`, `E1`/`E2`, `F1`/`F2`/`F3`, `G1`, and `H1`/`H2` records. Team address and contact records (`C2`, `C4`–`C8`) are skipped silently.
 
 It reads Meet Manager results (`A1` file type `07`), merged results (`04`), Team Manager "Exported Results" (`09`), and the entries exports described in [Entries files](#entries-files-psych-sheets) (`01`, `02`).
 
@@ -98,14 +98,20 @@ The following model fields are populated exclusively by `read_hy3` (remaining `N
 | [`Club`][tunas.models.Club]`.email` | `C3` |
 | [`MeetResult`][tunas.models.MeetResult]`.dq_code` / `.dq_reason` | `E2`/`F2` + `H1`/`H2` |
 | `MeetResult.converted_seed_time` / `.converted_seed_course` | `E1`/`F1` (converted seed) |
-| `MeetResult.backup_times` | `E2`/`F2` manual watch times |
+| `MeetResult.backup_times` | `E2`/`F2` backup (button) times |
+| `MeetResult.scratched_final` | `E2`/`F2` status `S`, on a prelim or semi-final |
 
-Exhibition swims (status `S`) are parsed as [`ResultStatus`][tunas.ResultStatus]`.EXHIBITION`.
+So are three enum values, which SDIF has no code for: [`ResultStatus`][tunas.ResultStatus]`.EXHIBITION`, [`Session`][tunas.enums.Session]`.SEMI_FINALS`, and the single-stroke relay [strokes][tunas.enums.Stroke] and events (e.g. `Event.FLY_200_RELAY_SCY`).
 
 ### Differences from `read_cl2`
 
 - **Zero times**: A `.hy3` time of `0.00` ("no time") is parsed as `None`.
 - **Disqualifications**: Preserves the swum `time` (SDIF sets it to `None`) and populates `dq_code` and `dq_reason`.
+- **No-shows and scratches**: A swim that never happened is a no-show (`NS`), or a scratch (`SCR`) if the entry was marked as scratched, as in SDIF.
+- **Scratched finals**: A swimmer who qualifies and then scratches the final keeps the prelim as a normal `OK` swim, with `scratched_final=True`. SDIF has no trace of it.
+- **Points**: A `.hy3` file repeats an event's points on every round; they are put on the last round swum only, so adding up `points` gives the right total. If only a prelim was swum, it has them.
+- **Split distances**: A `.hy3` file doesn't store them, so they are [worked out](../formats/hy3_format.md#finding-a-splits-distance) from the race distance. They match the `.cl2` in 99.65% of swims.
+- **Takeoff times**: `RelaySwim.takeoff_time` is filled in when the timing system recorded it; the SDIF export of the same meet leaves it blank. A takeoff of `0.00` reads as `None`, since it usually means none was recorded.
 - **Seed times**: Populates both the original `seed_time`/`seed_course` and the converted-course fields. A `0.00` ("no time") seed reads as `seed_time=None` with `seed_course=None`, as an SDIF `NT` seed does, even though the `.hy3` record still carries a course letter.
 - **Team Manager exports**: Team Manager writes event sex `F` for women's/girls' events and round `T` for a single timed swim; these read as `Sex.FEMALE` and `Session.FINALS`.
 - **Relay splits**: Parsed into `Relay.splits` as whole-relay cumulative splits. Individual splits attach to `IndividualSwim.splits` as usual. `0.00` placeholders are ignored.
@@ -127,8 +133,9 @@ Both readers parse **entries files**: the seeded entries a psych sheet is printe
 
 An entry becomes an `IndividualSwim` (or `Relay`) with `status=ResultStatus.ENTERED`, `session=None`, `time=None`, and `date=None`; `seed_time`/`seed_course` (and, from `.hy3`, the converted seed), `event_number`, the event age range, the swimmer, and the club are populated as for a result. Rank a meet's entries by `seed_time` to rebuild its psych sheet (see the [cookbook recipe](cookbook.md#rank-entries-into-a-psych-sheet)).
 
-- **Detection is by content, not by header.** `read_hy3` treats an `E1`/`F1` that no `E2`/`F2` follows as an entry; `read_cl2` treats a `D0`/`E0` with no time in any session as an entry. The header code is informational: some SDIF files coded `01` are swimmer rosters with no events ("Meet Registrations" — no swims are produced), and SWIMS "Times Recon" files coded `01` "Meet Entries" actually hold results. A results file can therefore also contain entries (an event that hasn't been swum yet).
+- **Detection is by content, not by header.** `read_hy3` treats an `E1`/`F1` that no `E2`/`F2` follows as an entry, or one whose `E2`/`F2` has only a heat and lane; `read_cl2` treats a `D0`/`E0` with no time in any session as an entry. The header code is informational: some SDIF files coded `01` are swimmer rosters with no events ("Meet Registrations" — no swims are produced), and SWIMS "Times Recon" files coded `01` "Meet Entries" actually hold results. A results file can therefore also contain entries (an event that hasn't been swum yet).
 - **Event course.** An entry has no result to name its course, so the event's course is the meet's course (`.hy3` `B2`, SDIF `B1`) — unless the event isn't swum in that course (a 500 or 1650 free is never long course), in which case the seed's course is used. Some exporters mislabel the meet course (1997–98 CL II entries files mark yards meets as long course); entries in events that exist in both courses then take the mislabeled meet course.
+- **Heat and lane.** Once an event is seeded, a `.hy3` entry has its `heat` and `lane`.
 - **No swim date.** An entry's blank swim date is expected and isn't warned about.
 - **Relay entries.** `.hy3` `F3` records that follow an `F1` directly name the entered relay's legs, which are attached as for a result. SDIF entries files usually list a relay's swimmers in `F0` records with no leg assigned (every leg-order column `0`): those swimmers are kept in `Relay.alternates` with `order=RelayLegOrder.NOT_SWUM`, so they aren't counted as relay swims.
 - **Empty exports.** Meet Manager sometimes writes an entries file with only its `A1`/`B1`/`B2` header records; it parses to a meet with no clubs, swimmers, or results.

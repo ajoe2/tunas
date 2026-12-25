@@ -5,27 +5,12 @@
     "meets_parsed": 1,
     "swimmers_parsed": 32,
     "individual_swims_parsed": 61,
-    "relays_parsed": 13,
+    "relays_parsed": 14,
     "splits_parsed": 20,
-    "records_skipped": 2,
+    "records_skipped": 0,
     "fields_recovered": 0
   },
-  "warnings": [
-    {
-      "record_type": "F2",
-      "field": "event",
-      "kind": "UNKNOWN_CODE",
-      "severity": "SKIPPED",
-      "count": 1
-    },
-    {
-      "record_type": "F3",
-      "field": null,
-      "kind": "ORPHANED",
-      "severity": "SKIPPED",
-      "count": 1
-    }
-  ],
+  "warnings": [],
   "meet": {
     "name": "2021 PASA SC Distance Intersquad Meet",
     "venue": "Rinconada",
@@ -50,7 +35,7 @@
       "full_name": "PALO ALTO STANFORD AQUATICS",
       "email": null,
       "swimmer_count": 32,
-      "result_count": 74
+      "result_count": 75
     }
   ],
   "swimmers": [
@@ -71,7 +56,7 @@
           "event_max_age": 16,
           "event_number": "4H",
           "session": "FINALS",
-          "status": "SCR",
+          "status": "NS",
           "time": null,
           "rank": null,
           "seed_time": "25.49",
@@ -1496,7 +1481,7 @@
           "time": "1:17.57"
         },
         {
-          "distance": 200,
+          "distance": 400,
           "time": "4:14.89"
         }
       ],
@@ -1538,7 +1523,7 @@
           "time": "1:08.01"
         },
         {
-          "distance": 150,
+          "distance": 400,
           "time": "4:22.81"
         }
       ],
@@ -1567,6 +1552,35 @@
       "event_min_age": null,
       "event_max_age": null,
       "event_number": "1",
+      "relay_letter": "C",
+      "session": "FINALS",
+      "status": "DQ",
+      "time": null,
+      "rank": null,
+      "dq_code": "6T",
+      "dq_reason": "Other",
+      "splits": [],
+      "legs": [
+        {
+          "order": "LEG_1",
+          "swimmer_id_short": "080808MAXABA"
+        },
+        {
+          "order": "LEG_3",
+          "swimmer_id_short": "062209AKA*KA"
+        },
+        {
+          "order": "LEG_4",
+          "swimmer_id_short": "052808EDISLE"
+        }
+      ]
+    },
+    {
+      "event": "MEDLEY_400_RELAY_SCY",
+      "event_sex": "MIXED",
+      "event_min_age": null,
+      "event_max_age": null,
+      "event_number": "1",
       "relay_letter": "D",
       "session": "FINALS",
       "status": "OK",
@@ -1580,7 +1594,7 @@
           "time": "1:09.20"
         },
         {
-          "distance": 150,
+          "distance": 400,
           "time": "4:40.67"
         }
       ],
@@ -1660,7 +1674,7 @@
           "time": "1:17.57"
         },
         {
-          "distance": 150,
+          "distance": 400,
           "time": "5:00.34"
         }
       ],
@@ -1735,7 +1749,7 @@
           "time": "58.42"
         },
         {
-          "distance": 150,
+          "distance": 400,
           "time": "3:52.21"
         }
       ],
@@ -1811,7 +1825,7 @@
           "time": "56.41"
         },
         {
-          "distance": 200,
+          "distance": 400,
           "time": "4:22.81"
         }
       ],
@@ -1836,7 +1850,7 @@
           "time": "1:14.23"
         },
         {
-          "distance": 150,
+          "distance": 400,
           "time": "4:27.93"
         }
       ],
@@ -1878,7 +1892,7 @@
           "time": "1:12.11"
         },
         {
-          "distance": 200,
+          "distance": 400,
           "time": "4:06.44"
         }
       ],
@@ -1953,7 +1967,7 @@
           "time": "1:08.19"
         },
         {
-          "distance": 200,
+          "distance": 400,
           "time": "5:21.34"
         }
       ],

@@ -328,7 +328,7 @@ Z0  File terminator
 | 131–132 | | INT | finals lane |
 | 133–135 | ** | INT | prelim place ranking |
 | 136–138 | ** | INT | finals place ranking |
-| 139–142 | ** | DEC | points scored (finals) |
+| 139–142 | ** | DEC | points scored (finals); Hy-Tek puts the hundredths in cols 151–152 (see [§7](#7-how-real-cl2-files-deviate-from-the-spec)) |
 | 143–144 | | CODE | EVENT TIME CLASS code (014) |
 | 145 | | ALPHA | flight status (time-standard subdivision) |
 | 146–160 | | | future use |
@@ -403,14 +403,16 @@ seed are not mandatory for relay-only swimmers.
 | 88–89 | | INT | finals lane |
 | 90–92 | ** | INT | prelim place ranking |
 | 93–95 | ** | INT | finals place ranking |
-| 96–99 | ** | DEC | points scored (finals) |
+| 96–99 | ** | DEC | points scored (finals); hundredths as for `D0` |
 | 100–101 | | CODE | EVENT TIME CLASS code (014) |
 | 102–160 | | | future use |
 
 `*`/`**` as for D0.
 
-> 🔶 cl2: the **non-spec STROKE code `H`** also appears here (245×). Relay strokes are
-> otherwise `6` (free relay) / `7` (medley relay) as specified.
+> 🔶 cl2: the **non-spec STROKE code `H`** also appears here (245×), for a back, breast, or
+> fly relay. It doesn't say which, so `read_cl2` skips them. Relay strokes are otherwise `6`
+> (free relay) / `7` (medley relay) as specified, except that one old Hy-Tek export (`7.0EHy`)
+> writes the individual codes: `1` for free and `5` for medley. `read_cl2` reads those as relays.
 
 ### F0 — Relay name (one per relay leg/alternate)
 
@@ -711,7 +713,7 @@ itself is not published. See [USSNUM construction](#field-format-conventions) fo
 **STROKE (012)** — `1` Freestyle · `2` Backstroke · `3` Breaststroke · `4` Butterfly ·
 `5` Individual Medley · `6` Freestyle Relay · `7` Medley Relay.
 
-> 🔶 cl2: a non-spec `H` also occurs (diving) — see [§7](#7-how-real-cl2-files-deviate-from-the-spec).
+> 🔶 cl2: a non-spec `H` also occurs (diving, or a single-stroke relay) — see [§7](#7-how-real-cl2-files-deviate-from-the-spec).
 
 **COURSE (013)** — `1`/`S` Short Course Meters · `2`/`Y` Short Course Yards ·
 `3`/`L` Long Course Meters · `X` Disqualified. (🔶 cl2: real files use the alpha forms `S`/`Y`/`L`.)
@@ -761,19 +763,21 @@ Every item here is a **measured fact** from the 2,190-file / 6,354,732-record co
 | 1 | **Only 9 of the spec's record types are emitted** — `A0 B1 C1 D0 D3 E0 F0 G0 Z0`. `B2`, `C2`, `D1`, `D2`, `J0`, `J1`, `J2` never appear. (Omission is spec-legal — only `A0`/`Z0` are required — but `C2`'s absence means the `D0` "must be preceded by C1 **and** C2" rule is met via the C2-absent fallback.) | 0 occurrences of those 7 codes in 6.35 M records |
 | 2 | **B1 meet-type (col 121, M2) is always blank** — the meet type is never recorded. | 2,190 / 2,190 files blank |
 | 3 | **D0/E0 EVENT TIME CLASS is always blank**; D0 flight-status (col 145) effectively always blank. | 3,352,073 / 3,352,073 D0 blank; 1 non-blank flight |
-| 4 | **A non-spec STROKE code `H` is used for diving** — the STROKE table (012) defines only `1`–`7`. | D0 `H` ×2,840; E0 `H` ×245 |
+| 4 | **A non-spec STROKE code `H` is used for diving, and for back, breast, and fly relays** — the STROKE table (012) defines only `1`–`7`. | D0 `H` ×2,840; E0 `H` ×245 |
 | 5 | **Out-of-domain geography codes** — `ON` (Ontario) in a USPS state field; `---` in a COUNTRY field. | tens of records, both LSCs |
 | 6 | **Birth date (M2) is frequently blank** — the privacy "WODOB" export practice. | 555,019 / 3,352,073 D0 = 16.6% |
 | 7 | **USS# (M2) occasionally blank**; **citizenship usually blank** (optional field). | USS# 1.8%; citizen 83% |
 | 8 | **Alpha course alternative used** (`Y`/`L`/`S`) rather than the numeric `1`/`2`/`3`. | B1 + all time-course fields |
 | 9 | **CP-1252 encoding** (not 7-bit ASCII) and **`.cl2`/`.sd3` extension** (spec says `.SD3`). | accented names throughout |
 | 10 | **Content can be partial** — some `.cl2` carry only a fraction of the swims in the sibling `.hy3` (e.g. a cl2 with 30 of 954 swims). | observed in pacswim batch |
+| 11 | **Hy-Tek splits the points field** — `4.5` is `␣␣4.` in the points field (`D0` 139–142, `E0` 96–99) and `50` in cols 151–152, which the spec leaves blank. `read_cl2` puts them back together. Other software writes `␣4.5` in the field itself. | 1.07 M Hy-Tek rows; matches the `.hy3` points |
+| 12 | **Hy-Tek ends each line with a checksum** in cols 159–160: add up the bytes of cols 1–156, divide by 19 (whole number), add 211, then write the units digit before the tens digit. Cols 157–158 hold two flags, nearly always `NN` on `D0` and `␣N` on other records (meaning unknown). USA Swimming's SWIMS exports have digits there that don't follow this rule. | every line of 1,982 Hy-Tek files (5.9 M) |
 
 **Things that do *not* deviate** (verified, to forestall guesses): records are exactly 160
 data chars + CRLF; `A0` is first and `Z0` last; the **Z0 "# D records" count matches the
 actual `D0` count** in 100% of files; A0 contact name/phone (M1) are always present; ATTACH,
 SEX, EVENT SEX, PRELIMS/FINALS, ORDER, SPLIT codes and the heat/lane/place/time/seed fields
-all follow the spec. (Note: `100`-yard / 4×25 relays and other unusual distances are
+all follow the spec. (Note: `50`-yard relays and other unusual distances are
 **spec-valid** SDIF, even though `tunas` currently skips events it can't map — that is a
 parser limitation, not a file deviation.)
 

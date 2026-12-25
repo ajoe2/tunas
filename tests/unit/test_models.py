@@ -128,7 +128,7 @@ def test_relay_leg_delegation_and_individual_leg_event() -> None:
     assert not isinstance(leg, MeetResult)
 
 
-def test_medley_alternate_event_none_free_alternate_resolves() -> None:
+def test_alternate_event_is_none_only_for_a_medley() -> None:
     m = _meet()
     medley = _relay(m, event=Event.MEDLEY_400_RELAY_SCY)
     medley_alt = RelaySwim(swimmer=None, relay=medley, order=RelayLegOrder.ALTERNATE)
@@ -136,6 +136,9 @@ def test_medley_alternate_event_none_free_alternate_resolves() -> None:
     free = _relay(m)
     free_alt = RelaySwim(swimmer=None, relay=free, order=RelayLegOrder.ALTERNATE)
     assert free_alt.event is Event.FREE_100_SCY
+    fly = _relay(m, event=Event.FLY_200_RELAY_SCY)
+    fly_alt = RelaySwim(swimmer=None, relay=fly, order=RelayLegOrder.ALTERNATE)
+    assert fly_alt.event is Event.FLY_50_SCY
 
 
 def test_swimmer_views_and_swims_in() -> None:

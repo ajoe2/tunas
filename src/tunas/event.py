@@ -16,12 +16,21 @@ _FLY = Stroke.BUTTERFLY
 _IM = Stroke.INDIVIDUAL_MEDLEY
 _FREE_R = Stroke.FREESTYLE_RELAY
 _MEDLEY_R = Stroke.MEDLEY_RELAY
+_BACK_R = Stroke.BACKSTROKE_RELAY
+_BREAST_R = Stroke.BREASTSTROKE_RELAY
+_FLY_R = Stroke.BUTTERFLY_RELAY
 _SCY = Course.SCY
 _SCM = Course.SCM
 _LCM = Course.LCM
 
-_MEDLEY_LEG_STROKES = (_BACK, _BREAST, _FLY, _FREE)
-_FREE_LEG_STROKES = (_FREE, _FREE, _FREE, _FREE)
+# Relay stroke -> the stroke of each leg, in swim order.
+_LEG_STROKES: dict[Stroke, tuple[Stroke, Stroke, Stroke, Stroke]] = {
+    _FREE_R: (_FREE, _FREE, _FREE, _FREE),
+    _MEDLEY_R: (_BACK, _BREAST, _FLY, _FREE),
+    _BACK_R: (_BACK, _BACK, _BACK, _BACK),
+    _BREAST_R: (_BREAST, _BREAST, _BREAST, _BREAST),
+    _FLY_R: (_FLY, _FLY, _FLY, _FLY),
+}
 
 
 @total_ordering
@@ -102,11 +111,15 @@ class Event(Enum):
     FREE_1500_LCM = (1500, _FREE, _LCM)
 
     # --- Relays ---
+    FREE_100_RELAY_SCY = (100, _FREE_R, _SCY)
+    MEDLEY_100_RELAY_SCY = (100, _MEDLEY_R, _SCY)
     FREE_200_RELAY_SCY = (200, _FREE_R, _SCY)
     MEDLEY_200_RELAY_SCY = (200, _MEDLEY_R, _SCY)
     FREE_400_RELAY_SCY = (400, _FREE_R, _SCY)
     MEDLEY_400_RELAY_SCY = (400, _MEDLEY_R, _SCY)
     FREE_800_RELAY_SCY = (800, _FREE_R, _SCY)
+    FREE_100_RELAY_SCM = (100, _FREE_R, _SCM)
+    MEDLEY_100_RELAY_SCM = (100, _MEDLEY_R, _SCM)
     FREE_200_RELAY_SCM = (200, _FREE_R, _SCM)
     MEDLEY_200_RELAY_SCM = (200, _MEDLEY_R, _SCM)
     FREE_400_RELAY_SCM = (400, _FREE_R, _SCM)
@@ -117,6 +130,23 @@ class Event(Enum):
     FREE_400_RELAY_LCM = (400, _FREE_R, _LCM)
     MEDLEY_400_RELAY_LCM = (400, _MEDLEY_R, _LCM)
     FREE_800_RELAY_LCM = (800, _FREE_R, _LCM)
+
+    # --- Single-stroke relays (all four legs in one stroke) ---
+    BACK_100_RELAY_SCY = (100, _BACK_R, _SCY)
+    BREAST_100_RELAY_SCY = (100, _BREAST_R, _SCY)
+    FLY_100_RELAY_SCY = (100, _FLY_R, _SCY)
+    BACK_200_RELAY_SCY = (200, _BACK_R, _SCY)
+    BREAST_200_RELAY_SCY = (200, _BREAST_R, _SCY)
+    FLY_200_RELAY_SCY = (200, _FLY_R, _SCY)
+    BACK_100_RELAY_SCM = (100, _BACK_R, _SCM)
+    BREAST_100_RELAY_SCM = (100, _BREAST_R, _SCM)
+    FLY_100_RELAY_SCM = (100, _FLY_R, _SCM)
+    BACK_200_RELAY_SCM = (200, _BACK_R, _SCM)
+    BREAST_200_RELAY_SCM = (200, _BREAST_R, _SCM)
+    FLY_200_RELAY_SCM = (200, _FLY_R, _SCM)
+    BACK_200_RELAY_LCM = (200, _BACK_R, _LCM)
+    BREAST_200_RELAY_LCM = (200, _BREAST_R, _LCM)
+    FLY_200_RELAY_LCM = (200, _FLY_R, _LCM)
 
     @property
     def distance(self) -> int:
@@ -139,8 +169,8 @@ class Event(Enum):
         return _BY_COMPONENTS.get((distance, stroke, course))
 
     def is_relay(self) -> bool:
-        """True if this is a relay event (freestyle or medley relay)."""
-        return self.stroke in (_FREE_R, _MEDLEY_R)
+        """True if this is a relay event."""
+        return self.stroke in _LEG_STROKES
 
     def leg_distance(self) -> int:
         """Per-leg distance of a relay (total distance / 4).
@@ -160,9 +190,7 @@ class Event(Enum):
         """
         if not self.is_relay():
             raise ValueError(f"{self.name} is not a relay")
-        if self.stroke is _MEDLEY_R:
-            return list(_MEDLEY_LEG_STROKES)
-        return list(_FREE_LEG_STROKES)
+        return list(_LEG_STROKES[self.stroke])
 
     def leg_event(self, order: int) -> Event:
         """The individual `Event` swum on relay leg `order` (1-4).

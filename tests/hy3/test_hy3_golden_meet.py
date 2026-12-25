@@ -1,7 +1,7 @@
 """Golden file: ``pasa_distance_intersquad.hy3`` vs. its hand-verified expected JSON.
 
-Covers A1/B1/B2, E1/E2/G1/H1 and F1/F2/F3, including a course-less relay result
-that is skipped, orphaning its F3. Expected JSON: ``tests/data/build_expected_hy3.py``.
+Covers A1/B1/B2, E1/E2/G1/H1 and F1/F2/F3, including a relay result with no course,
+which takes the meet's. Expected JSON: ``tests/data/build_expected_hy3.py``.
 """
 
 from __future__ import annotations

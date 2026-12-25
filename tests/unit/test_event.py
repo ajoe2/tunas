@@ -54,6 +54,14 @@ def test_leg_event_free_and_medley() -> None:
     assert Event.MEDLEY_400_RELAY_SCY.leg_event(4) is Event.FREE_100_SCY
 
 
+def test_single_stroke_relays() -> None:
+    assert Event.BACK_100_RELAY_SCY.is_relay()
+    assert Event.BREAST_200_RELAY_SCM.leg_strokes() == [Stroke.BREASTSTROKE] * 4
+    assert Event.FLY_200_RELAY_LCM.leg_event(3) is Event.FLY_50_LCM
+    assert Event.BACK_100_RELAY_SCY.leg_event(1) is Event.BACK_25_SCY
+    assert Event.FLY_200_RELAY_SCY.stroke.display() == "Fly Relay"
+
+
 def test_leg_event_invalid() -> None:
     with pytest.raises(ValueError):
         Event.FREE_100_SCY.leg_event(1)

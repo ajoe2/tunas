@@ -15,6 +15,7 @@ from conftest import (
     e1,
     e2,
     f1,
+    f2,
     f3,
     f3_slot,
     g1,
@@ -42,6 +43,11 @@ _HEAD = [_ENTRIES_A1, B1_HY3, B2_HY3, C1_HY3]
 
 def _athlete(number: str, last: str) -> str:
     return d1(number=number, last=last, member=f"MEMBER{last.upper() * 3}{number.zfill(2)}"[:14])
+
+
+def _lane(record: str, rnd: str, heat: int, lane: int) -> str:
+    """An `E2`/`F2` lane assignment: once an event is seeded, its entries get one of these."""
+    return hy3_rec((1, record), (3, rnd), (22, f"{heat:2}"), (25, f"{lane:2}"))
 
 
 def test_entries_file_yields_entered_swims() -> None:
@@ -212,11 +218,80 @@ def test_relay_entry_takes_no_splits() -> None:
     assert archive.report.warnings_for(record_type="G1", kind=IssueKind.ORPHANED)
 
 
+def test_seeded_entries_have_a_heat_and_lane() -> None:
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(dist="100", stroke="A", seed="62.50"),
+        _lane("E2", "F", 12, 4),
+        e1(dist="50", stroke="D", seed="0.00"),
+        _lane("E2", "P", 1, 8),
+        e1(dist="200", stroke="A", seed="140.00"),  # not seeded yet
+    ]
+    archive = parse_hy3_lines(lines)
+    swims = archive.meets[0].individual_swims
+    assert [(s.event, s.heat, s.lane) for s in swims] == [
+        (Event.FREE_100_SCY, 12, 4),
+        (Event.FLY_50_SCY, 1, 8),
+        (Event.FREE_200_SCY, None, None),
+    ]
+    for swim in swims:
+        assert swim.status is ResultStatus.ENTERED
+        assert swim.session is None and swim.time is None and swim.date is None
+    assert str(swims[0].seed_time) == "1:02.50"
+    assert archive.report.individual_swims_parsed == 3
+    assert archive.report.warnings == []
+
+
+def test_seeded_relay_entry_keeps_its_athletes() -> None:
+    lines = [
+        *_HEAD,
+        _athlete("1", "Aa"),
+        f1(letter="A", dist="200", stroke="A"),
+        _lane("F2", "F", 2, 5),
+        f3(f3_slot("F", "1", "Aa", "F", "1")),
+    ]
+    archive = parse_hy3_lines(lines)
+    (relay,) = archive.meets[0].relays
+    assert relay.status is ResultStatus.ENTERED
+    assert relay.session is None and relay.date is None
+    assert (relay.heat, relay.lane) == (2, 5)
+    assert [leg.status for leg in relay.legs] == [ResultStatus.ENTERED]
+    assert archive.report.relays_parsed == 1
+    assert archive.report.warnings == []
+
+
+def test_result_with_a_status_but_a_blank_time_is_not_a_lane_assignment() -> None:
+    (swim,) = parse_hy3_lines([*_HEAD, d1(), e1(), e2(time="", status="R")]).meets[0].results
+    assert swim.status is ResultStatus.NS and swim.session is Session.FINALS
+
+
+def test_seeded_entry_for_unknown_athlete_is_skipped() -> None:
+    archive = parse_hy3_lines([*_HEAD, d1(), e1(number="99"), _lane("E2", "F", 1, 4)])
+    assert archive.meets[0].individual_swims == []
+    assert archive.report.warnings_for(record_type="E2", kind=IssueKind.ORPHANED)
+
+
+def test_relay_entry_after_a_result_has_no_takeoff_times() -> None:
+    lines = [
+        *_HEAD,
+        _athlete("1", "Aa"),
+        f1(letter="A"),
+        f2(takeoffs=("0.71",)),
+        f3(f3_slot("F", "1", "Aa", "F", "1")),
+        f1(letter="B"),
+        f3(f3_slot("F", "1", "Aa", "F", "1")),
+    ]
+    swum, entered = parse_hy3_lines(lines).meets[0].relays
+    assert swum.legs[0].takeoff_time == 71
+    assert entered.legs[0].takeoff_time is None
+
+
 def test_relay_entry_with_unresolvable_event_orphans_its_athletes() -> None:
     lines = [
         *_HEAD,
         _athlete("1", "Aa"),
-        f1(dist="100", stroke="E"),
+        f1(dist="450", stroke="C"),  # five legs of 90 yards
         f3(f3_slot("F", "1", "Aa", "F", "1")),
     ]
     archive = parse_hy3_lines(lines)

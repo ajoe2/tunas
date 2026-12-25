@@ -98,7 +98,8 @@ def read_hy3(
 
     Hy-Tek encodes a "no time" entry as the sentinel ``0.00``, normalized here to
     ``time=None`` (SDIF instead uses a blank field or an ``NT`` code; see
-    :func:`read_cl2`).
+    :func:`read_cl2`). It also repeats an event's points on every round; here they
+    are on the last round swum only.
 
     Args:
         source: File path, directory (walked recursively for `*.hy3`), iterable of paths,

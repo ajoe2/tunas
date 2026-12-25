@@ -282,6 +282,11 @@ def e1(
     seed: str = "62.50",
     seed_course: str = "Y",
     event_number: str = "",
+    points: str = "",
+    jd_points: str = "",
+    scratched: str = "",
+    exhibition: str = "",
+    event_type: str = "",
 ) -> str:
     return hy3_rec(
         (1, "E1"),
@@ -294,6 +299,11 @@ def e1(
         (51, conv_course),
         (53, seed.rjust(7)),
         (60, seed_course),
+        (61, points.rjust(8)),
+        (69, jd_points.rjust(8)),
+        (80, scratched),
+        (84, exhibition),
+        (96, event_type),
     )
 
 
@@ -304,6 +314,7 @@ def e2(
     course: str = "Y",
     status: str = "",
     dqcode: str = "",
+    exhibition: str = "",
     heat: str = "4",
     lane: str = "7",
     place: str = "3",
@@ -323,6 +334,7 @@ def e2(
         (88, date),
         (13, status),
         (14, dqcode),
+        (16, exhibition),
         (38, watch1.rjust(7)),
         (46, watch2.rjust(7)),
         (54, watch3.rjust(7)),
@@ -337,6 +349,8 @@ def f1(
     stroke: str = "A",
     seed: str = "105.95",
     seed_course: str = "Y",
+    event_number: str = "",
+    points: str = "",
 ) -> str:
     return hy3_rec(
         (1, "F1"),
@@ -345,8 +359,10 @@ def f1(
         (15, event_sex),
         (19, dist.rjust(3)),
         (22, stroke),
+        (39, event_number.rjust(4)),
         (53, seed.rjust(7)),
         (60, seed_course),
+        (61, points.rjust(8)),
     )
 
 
@@ -357,9 +373,11 @@ def f2(
     course: str = "Y",
     status: str = "",
     dqcode: str = "",
+    exhibition: str = "",
     heat: str = "1",
     lane: str = "4",
     place: str = "1",
+    takeoffs: tuple[str, ...] = (),
     date: str = "05012021",
 ) -> str:
     return hy3_rec(
@@ -373,6 +391,8 @@ def f2(
         (103, date),
         (13, status),
         (14, dqcode),
+        (16, exhibition),
+        *((83 + i * 5, t.rjust(5)) for i, t in enumerate(takeoffs)),
     )
 
 

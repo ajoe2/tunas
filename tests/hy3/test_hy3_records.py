@@ -123,6 +123,13 @@ def test_b2_course_and_sanction() -> None:
     assert archive.meets[0].sanction_number == "21-042"
 
 
+def test_b2_long_sanction() -> None:
+    # A sanction can run to col 125.
+    b2 = hy3_rec((1, "B2"), (99, "Y"), (109, "PC-26-104 / 26-1B"))
+    archive = parse_hy3_lines([A1, B1_HY3, b2, C1_HY3, d1(), e1(), e2()])
+    assert archive.meets[0].sanction_number == "PC-26-104 / 26-1B"
+
+
 def test_b2_lcm_course() -> None:
     b2 = hy3_rec((1, "B2"), (99, "L"))
     archive = parse_hy3_lines(
@@ -163,9 +170,11 @@ def test_c1_team_code_keeps_an_lsc_it_does_not_know() -> None:
 
 
 def test_c3_email() -> None:
-    c3 = hy3_rec((1, "C3"), (93, "coach@pasa.org"))
+    # 36 columns, to the end of the data.
+    email = "head.coach@a-long-club-name.example"
+    c3 = hy3_rec((1, "C3"), (93, email))
     archive = parse_hy3_lines([A1, B1_HY3, B2_HY3, C1_HY3, c3, d1(), e1(), e2()])
-    assert archive.meets[0].clubs[0].email == "coach@pasa.org"
+    assert archive.meets[0].clubs[0].email == email
 
 
 @pytest.mark.parametrize(
@@ -381,15 +390,29 @@ def test_e1_diving_stroke_unresolvable_skipped() -> None:
     assert archive.report.warnings_for(field="event", severity=Severity.SKIPPED)
 
 
-def test_e2_blank_course_unresolvable_skipped() -> None:
-    archive = parse_hy3_lines([*_HEAD, d1(), e1(), e2(course="")])
-    assert archive.meets[0].individual_swims == []
-    assert archive.report.warnings_for(field="event", severity=Severity.SKIPPED)
+def test_blank_result_course_falls_back_to_the_meet_then_the_seed() -> None:
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(dist="100", seed_course="L", conv_course="L"),
+        e2(course="", time="0.00", status="R"),
+        e1(dist="1500", seed_course="L", conv_course="L"),  # not swum in the meet's yards
+        e2(course="", time="0.00", status="R"),
+        f1(dist="200", stroke="E"),
+        f2(course="", time="0.00", status="Q"),
+    ]
+    archive = parse_hy3_lines(lines)
+    assert [r.event for r in archive.meets[0].results] == [
+        Event.FREE_100_SCY,
+        Event.FREE_1500_LCM,
+        Event.MEDLEY_200_RELAY_SCY,
+    ]
+    assert archive.report.warnings == []
 
 
 def test_unresolvable_event_warning_reports_entry_stroke_not_heat() -> None:
     # The warning must report E1's stroke, not the digit in E2's heat column (col 22).
-    archive = parse_hy3_lines([*_HEAD, d1(), e1(stroke="A"), e2(course="", heat="25")])
+    archive = parse_hy3_lines([*_HEAD, d1(), e1(dist="75", stroke="A"), e2(heat="25")])
     warning = archive.report.warnings_for(field="event", severity=Severity.SKIPPED)[0]
     assert f"stroke={Stroke.FREESTYLE}" in warning.reason
     assert "stroke=2" not in warning.reason
@@ -414,8 +437,8 @@ def test_e2_no_athlete_skipped() -> None:
         ("Q", ResultStatus.DQ, True),
         ("D", ResultStatus.DNF, False),
         ("F", ResultStatus.NS, False),
-        ("R", ResultStatus.SCR, False),
-        ("S", ResultStatus.EXHIBITION, True),
+        ("R", ResultStatus.NS, False),
+        ("S", ResultStatus.OK, True),
     ],
 )
 def test_e2_status_flags(flag: str, status: ResultStatus, has_time: bool) -> None:
@@ -423,6 +446,58 @@ def test_e2_status_flags(flag: str, status: ResultStatus, has_time: bool) -> Non
     swim = archive.meets[0].individual_swims[0]
     assert swim.status is status
     assert (swim.time is not None) == has_time
+
+
+@pytest.mark.parametrize("flag", ["", "R", "F", "Q", "S"])
+def test_untimed_result_of_a_scratched_entry_is_a_scratch(flag: str) -> None:
+    lines = [*_HEAD, d1(), e1(scratched="Y"), e2(time="0.00", status=flag, dqcode="3D")]
+    swim = parse_hy3_lines(lines).meets[0].individual_swims[0]
+    assert swim.status is ResultStatus.SCR
+    assert swim.time is None and swim.dq_code is None
+
+
+def test_scratched_entry_that_was_swum_keeps_its_time() -> None:
+    lines = [*_HEAD, d1(), e1(scratched="Y"), e2(time="61.64")]
+    swim = parse_hy3_lines(lines).meets[0].individual_swims[0]
+    assert swim.status is ResultStatus.OK and str(swim.time) == "1:01.64"
+
+
+@pytest.mark.parametrize("rnd", ["P", "S"])
+def test_scratched_final_is_marked_on_the_qualifying_swim(rnd: str) -> None:
+    # `S` marks a good prelim whose swimmer then scratched the final.
+    swim = parse_hy3_lines(_one_swim(rnd=rnd, status="S")).meets[0].individual_swims[0]
+    assert swim.status is ResultStatus.OK and str(swim.time) == "1:01.64"
+    assert swim.scratched_final
+    normal = parse_hy3_lines(_one_swim(rnd=rnd)).meets[0].individual_swims[0]
+    assert not normal.scratched_final
+
+
+def test_scratched_flag_on_a_final_or_without_a_time() -> None:
+    final = parse_hy3_lines(_one_swim(rnd="F", status="S")).meets[0].individual_swims[0]
+    assert final.status is ResultStatus.OK and not final.scratched_final
+    untimed = parse_hy3_lines(_one_swim(rnd="P", time="0.00", status="S")).meets[0]
+    assert untimed.individual_swims[0].status is ResultStatus.SCR
+    assert not untimed.individual_swims[0].scratched_final
+
+
+@pytest.mark.parametrize(
+    "flag,status,scratched_final",
+    [
+        ("", ResultStatus.EXHIBITION, False),
+        ("S", ResultStatus.EXHIBITION, True),
+        ("Q", ResultStatus.DQ, False),
+        ("R", ResultStatus.NS, False),
+    ],
+)
+def test_exhibition_flag(flag: str, status: ResultStatus, scratched_final: bool) -> None:
+    lines = [*_HEAD, d1(), e1(exhibition="X"), e2(rnd="P", status=flag, exhibition="X")]
+    swim = parse_hy3_lines(lines).meets[0].individual_swims[0]
+    assert swim.status is status and swim.scratched_final is scratched_final
+
+
+def test_exhibition_flag_on_the_entry_alone_is_not_enough() -> None:
+    lines = [*_HEAD, d1(), e1(exhibition="X"), e2()]
+    assert parse_hy3_lines(lines).meets[0].individual_swims[0].status is ResultStatus.OK
 
 
 def test_e2_dq_keeps_time_and_code() -> None:
@@ -437,6 +512,23 @@ def test_e2_unknown_status_recovers_to_ok() -> None:
     archive = parse_hy3_lines([*_HEAD, d1(), e1(), e2(status="Z")])
     assert archive.meets[0].individual_swims[0].status is ResultStatus.OK
     assert archive.report.warnings_for(field="status", kind=IssueKind.UNKNOWN_CODE)
+
+
+@pytest.mark.parametrize(
+    "rnd,event_type,session",
+    [
+        ("P", "", Session.PRELIMS),
+        ("S", "", Session.SEMI_FINALS),
+        ("F", "", Session.FINALS),
+        ("F", "T", Session.FINALS),  # time trial
+        ("F", "S", Session.SWIM_OFFS),  # a swim-off is its own event, with only a final
+        ("P", "S", Session.PRELIMS),
+    ],
+)
+def test_e2_rounds(rnd: str, event_type: str, session: Session) -> None:
+    archive = parse_hy3_lines([*_HEAD, d1(), e1(event_type=event_type), e2(rnd=rnd)])
+    assert archive.meets[0].individual_swims[0].session is session
+    assert archive.report.warnings == []
 
 
 def test_e2_round_t_is_a_timed_final() -> None:
@@ -469,6 +561,77 @@ def test_e2_backup_times() -> None:
     )
     swim = archive.meets[0].individual_swims[0]
     assert [str(t) for t in swim.backup_times] == ["1:01.60", "1:01.70"]
+
+
+# -- Points (E1, F1) -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "points,jd_points,expected",
+    [
+        ("20.00", "0.00", 20.0),
+        ("4.50", "", 4.5),  # a tie
+        ("0.00", "0.00", None),
+        ("20.00", "40.00", 40.0),  # judge's-decision points replace the computed ones
+        ("20.00", "-1.00", None),
+    ],
+)
+def test_points(points: str, jd_points: str, expected: float | None) -> None:
+    lines = [*_HEAD, d1(), e1(points=points, jd_points=jd_points), e2()]
+    assert parse_hy3_lines(lines).meets[0].individual_swims[0].points == expected
+
+
+@pytest.mark.parametrize("rounds", ["FP", "PF", "FSP", "PSF"])
+def test_points_are_only_on_the_last_round(rounds: str) -> None:
+    # Every round's `E1` repeats the event's points; adding them all up would double them.
+    lines = [*_HEAD, d1()]
+    for rnd in rounds:
+        lines += [e1(event_number="12", points="16.00"), e2(rnd=rnd)]
+    swims = parse_hy3_lines(lines).meets[0].individual_swims
+    assert {s.session: s.points for s in swims if s.points} == {Session.FINALS: 16.0}
+
+
+def test_points_stay_on_a_prelim_with_no_final() -> None:
+    lines = [*_HEAD, d1(), e1(event_number="12", points="3.00"), e2(rnd="P")]
+    assert parse_hy3_lines(lines).meets[0].individual_swims[0].points == 3.0
+
+
+def test_points_of_events_that_share_a_number() -> None:
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(event_number="49A", dist="200", stroke="B", points="7.00"),
+        e2(),
+        e1(event_number="49A", dist="100", stroke="B", points="9.00"),
+        e2(rnd="P"),
+    ]
+    assert [s.points for s in parse_hy3_lines(lines).meets[0].individual_swims] == [7.0, 9.0]
+
+
+def test_points_with_prelims_in_yards_and_finals_in_meters() -> None:
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(event_number="41", dist="50", points="4.00"),
+        e2(rnd="F", course="L"),
+        e1(event_number="41", dist="50", points="4.00"),
+        e2(rnd="P", course="Y"),
+    ]
+    assert [s.points for s in parse_hy3_lines(lines).meets[0].individual_swims] == [4.0, None]
+
+
+def test_relay_points_belong_to_each_relay() -> None:
+    lines = [
+        *_HEAD,
+        f1(letter="A", event_number="9", points="40.00"),
+        f2(rnd="F"),
+        f1(letter="A", event_number="9", points="40.00"),
+        f2(rnd="P"),
+        f1(letter="B", event_number="9", points="26.00"),
+        f2(rnd="F"),
+    ]
+    relays = parse_hy3_lines(lines).meets[0].relays
+    assert [(r.relay_letter, r.points) for r in relays] == [("A", 40.0), ("A", None), ("B", 26.0)]
 
 
 # -- Relays (F1, F2, F3) -------------------------------------------------------
@@ -506,6 +669,58 @@ def test_relay_medley_stroke() -> None:
     lines = [*_HEAD, f1(letter="A", dist="200", stroke="E"), f2(time="120.00")]
     archive = parse_hy3_lines(lines)
     assert archive.meets[0].relays[0].event is Event.MEDLEY_200_RELAY_SCY
+
+
+@pytest.mark.parametrize(
+    "dist,stroke,event",
+    [
+        ("100", "A", Event.FREE_100_RELAY_SCY),
+        ("100", "E", Event.MEDLEY_100_RELAY_SCY),
+        ("100", "B", Event.BACK_100_RELAY_SCY),
+        ("200", "C", Event.BREAST_200_RELAY_SCY),
+        ("200", "D", Event.FLY_200_RELAY_SCY),
+    ],
+)
+def test_short_and_single_stroke_relays(dist: str, stroke: str, event: Event) -> None:
+    archive = parse_hy3_lines([*_HEAD, f1(dist=dist, stroke=stroke), f2(time="105.95")])
+    assert archive.meets[0].relays[0].event is event
+    assert archive.report.warnings == []
+
+
+def test_relay_status_exhibition_and_session() -> None:
+    lines = [
+        *_HEAD,
+        f1(letter="A"),
+        f2(rnd="P", status="S"),
+        f1(letter="B"),
+        f2(exhibition="X"),
+        f1(letter="C"),
+        f2(time="0.00", status="R"),
+        f3(f3_slot("F", "9", "Zz", "F", "1")),
+    ]
+    qualified, exhibition, no_show = parse_hy3_lines(lines).meets[0].relays
+    assert qualified.status is ResultStatus.OK and qualified.scratched_final
+    assert qualified.session is Session.PRELIMS
+    assert exhibition.status is ResultStatus.EXHIBITION
+    assert no_show.status is ResultStatus.NS
+    assert no_show.legs[0].status is ResultStatus.NS
+
+
+def test_relay_takeoff_times() -> None:
+    legs = [f3_slot("F", str(i), "Xx", "F", str(i)) for i in range(1, 6)]
+    lines = [
+        *_HEAD,
+        f1(letter="A"),
+        f2(takeoffs=("+0.71", "0.23", "-0.05", "NRT")),
+        f3(*legs),
+        f1(letter="B"),
+        f2(takeoffs=("0.00", "", "+0.08")),
+        f3(*legs),
+    ]
+    first, second = parse_hy3_lines(lines).meets[0].relays
+    assert [leg.takeoff_time for leg in first.legs] == [71, 23, -5, None]
+    assert [leg.takeoff_time for leg in second.legs] == [None, None, 8, None]
+    assert first.alternates[0].takeoff_time is None
 
 
 def test_relay_alternate_leg() -> None:
@@ -612,11 +827,130 @@ def test_g1_malformed_counter_skipped() -> None:
     assert archive.report.warnings_for(field="split_distance", kind=IssueKind.MALFORMED)
 
 
-def test_g1_relay_splits() -> None:
-    lines = _relay_meet() + [g1(g1_block("F", 2, "0.00"), g1_block("F", 4, "105.95"))]
+def _splits(
+    dist: str, time: str, *entries: tuple[int, str], course: str = "Y"
+) -> list[tuple[int, str]]:
+    """The splits read for one swim from its `G1` (counter, time) entries, 11 to a line."""
+    blocks = [g1_block("F", counter % 100, split) for counter, split in entries]
+    lines = [*_HEAD, d1(), e1(dist=dist), e2(time=time, course=course)]
+    lines += [g1(*blocks[i : i + 11]) for i in range(0, len(blocks), 11)]
     archive = parse_hy3_lines(lines)
-    relay = archive.meets[0].relays[0]
-    assert [(s.distance, str(s.time)) for s in relay.splits] == [(100, "1:45.95")]
+    assert archive.report.warnings == []
+    splits = archive.meets[0].individual_swims[0].splits
+    assert archive.report.splits_parsed == len(splits)
+    return [(s.distance, str(s.time)) for s in splits]
+
+
+def test_g1_relay_splits() -> None:
+    lines = [
+        *_HEAD,
+        f1(dist="200"),
+        f2(time="105.95"),
+        g1(g1_block("F", 2, "25.10"), g1_block("F", 4, "0.00"), g1_block("F", 8, "105.95")),
+        f3(f3_slot("F", "1", "Aa", "F", "1")),
+    ]
+    (relay,) = parse_hy3_lines(lines).meets[0].relays
+    assert [(s.distance, str(s.time)) for s in relay.splits] == [(50, "25.10"), (200, "1:45.95")]
+    assert len(relay.legs) == 1
+
+
+def test_g1_long_course_counts_25s() -> None:
+    splits = _splits("200", "130.00", (2, "31.00"), (4, "64.00"), (8, "130.00"), course="L")
+    assert splits == [(50, "31.00"), (100, "1:04.00"), (200, "2:10.00")]
+
+
+@pytest.mark.parametrize("course,counters", [("L", (2, 4)), ("Y", (1, 2, 4))])
+def test_g1_unit_of_50(course: str, counters: tuple[int, ...]) -> None:
+    entries = [(c, f"{c * 30}.00") for c in counters]
+    splits = _splits("200", "120.00", *entries, course=course)
+    assert [d for d, _ in splits] == [c * 50 for c in counters]
+
+
+def test_g1_last_split_is_the_finish_when_touches_were_missed() -> None:
+    # The lone split of a 100 is its finish, not the 50...
+    assert _splits("100", "58.12", (2, "58.12")) == [(100, "58.12")]
+    # ...a counter that gives no possible unit counts 25s...
+    assert _splits("400", "262.81", (4, "68.01"), (6, "262.81")) == [
+        (100, "1:08.01"),
+        (400, "4:22.81"),
+    ]
+    # ...and so do even counters that would give 50 in a 25-yard pool.
+    assert _splits("400", "254.89", (4, "77.57"), (6, "0.00"), (8, "254.89")) == [
+        (100, "1:17.57"),
+        (400, "4:14.89"),
+    ]
+
+
+def test_g1_counter_wraps_after_99() -> None:
+    # A 1500 counted in 12.5s runs 4, 8, ... 96, 00, 04, ... 20.
+    entries = [(c, f"{c * 10}.00") for c in range(4, 124, 4)]
+    splits = _splits("1500", "1200.00", *entries, course="L")
+    assert [d for d, _ in splits] == list(range(50, 1550, 50))
+    assert splits[-1] == (1500, "20:00.00")
+
+
+def test_g1_splits_after_the_finish_are_dropped() -> None:
+    # The timing system ran on into the next race, then repeated the finish time.
+    entries = [(2, "24.00"), (4, "49.86"), (6, "75.00"), (8, "0.00"), (10, "49.86")]
+    assert _splits("100", "49.86", *entries) == [(50, "24.00"), (100, "49.86")]
+
+
+def test_g1_early_split_with_the_finish_time_is_not_the_finish() -> None:
+    # A missed touch can put the finish time on an earlier split. 500 yards at counter
+    # 18 is no possible unit, so the finish is still the last split.
+    entries = [(c, f"{c * 15}.00") for c in range(2, 18, 2)] + [(18, "300.00"), (20, "300.00")]
+    splits = _splits("500", "300.00", *entries)
+    assert splits[-2:] == [(450, "5:00.00"), (500, "5:00.00")]
+
+
+def test_g1_counters_past_the_race_are_dropped() -> None:
+    # Neither the last counter nor any other gives a possible unit.
+    assert _splits("100", "60.00", (2, "28.00"), (4, "59.00"), (6, "60.00")) == [
+        (50, "28.00"),
+        (100, "1:00.00"),
+    ]
+
+
+def test_g1_splits_written_twice_are_read_once() -> None:
+    entries = [(2, "29.00"), (2, "29.00"), (4, "60.00"), (4, "60.00")]
+    assert _splits("100", "60.00", *entries) == [(50, "29.00"), (100, "1:00.00")]
+
+
+def test_g1_placeholder_finish_still_gives_the_unit() -> None:
+    # An unfinished 200 counted in 12.5s: 16 is the finish, though it has no time.
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(dist="200"),
+        e2(time="0.00", status="D"),
+        g1(g1_block("F", 4, "30.00"), g1_block("F", 8, "64.00"), g1_block("F", 16, "0.00")),
+    ]
+    splits = parse_hy3_lines(lines).meets[0].individual_swims[0].splits
+    assert [(s.distance, str(s.time)) for s in splits] == [(50, "30.00"), (100, "1:04.00")]
+
+
+def test_g1_placeholders_are_not_taken_for_the_finish() -> None:
+    # Only the first touch of this long course 200 was recorded. The `0.00` at counter 4
+    # is not a finish, though 200 / 4 would be a possible unit.
+    lines = [
+        *_HEAD,
+        d1(),
+        e1(dist="200"),
+        e2(time="0.00", status="D", course="L"),
+        g1(*(g1_block("F", c, "31.00" if c == 2 else "0.00") for c in (2, 4, 6, 8))),
+    ]
+    splits = parse_hy3_lines(lines).meets[0].individual_swims[0].splits
+    assert [(s.distance, str(s.time)) for s in splits] == [(50, "31.00")]
+
+
+def test_g1_zero_counter_does_not_break_the_unit() -> None:
+    assert _splits("100", "60.00", (0, "60.00")) == [(100, "1:00.00")]
+
+
+def test_g1_malformed_time_raises_in_strict_mode() -> None:
+    lines = [*_HEAD, d1(), e1(), e2(), g1(g1_block("F", 2, "29.00"), "F 4 xx.yy ")]
+    with pytest.raises(ParseError, match="malformed split time"):
+        parse_hy3_lines(lines, strict=True)
 
 
 def test_g1_orphan_without_swim() -> None:
@@ -689,6 +1023,12 @@ def test_h1_h2_dq_reason_concatenated() -> None:
     lines = [*_HEAD, d1(), e1(), e2(status="Q", dqcode="3D"), h1(text="One hand touch"), h2]
     archive = parse_hy3_lines(lines)
     assert archive.meets[0].individual_swims[0].dq_reason == "One hand touch on the turn"
+
+
+def test_h1_reason_fills_the_record() -> None:
+    reason = ("Shoulders at or past vertical toward the breast " * 3)[:124].strip()
+    lines = [*_HEAD, d1(), e1(), e2(status="Q", dqcode="2A"), h1(code="2A", text=reason)]
+    assert parse_hy3_lines(lines).meets[0].individual_swims[0].dq_reason == reason
 
 
 def test_h1_on_relay() -> None:

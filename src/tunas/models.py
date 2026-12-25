@@ -264,8 +264,8 @@ class MeetResult:
         meet: Meet this result belongs to.
         club: Club the swimmer or squad represents.
         organization: Governing body code (e.g. USA Swimming).
-        session: Meet session (prelims, finals, swim-offs), or None for an entry
-            that has not been swum (``ResultStatus.ENTERED``).
+        session: Meet session (prelims, semi-finals, finals, swim-offs), or None for
+            an entry that has not been swum (``ResultStatus.ENTERED``).
         event: The swum (or, for an entry, the entered) event.
         event_min_age: Minimum age restriction for the event.
         event_max_age: Maximum age restriction for the event.
@@ -275,10 +275,10 @@ class MeetResult:
         time: The final swim time, or None if no time was recorded/OK.
         date: Date the event was swum.
         event_number: Coded event number.
-        heat: Swum heat number.
-        lane: Swum lane number.
+        heat: Heat number swum, or assigned to an entry once its event is seeded.
+        lane: Lane number, as for ``heat``.
         rank: Official place finish.
-        points: Scored points.
+        points: Scored points, on the event's last round (normally the final).
         seed_time: Entry/seed time.
         seed_course: Entry/seed course.
         event_min_time_class: Minimum entry time class required.
@@ -289,6 +289,8 @@ class MeetResult:
             SDIF stores only the as-entered ``seed_time``).
         converted_seed_course: Seed course converted to the meet's course (Hy-Tek only).
         backup_times: Watch or manual backup times (Hy-Tek only).
+        scratched_final: True for a prelim or semi-final whose swimmer or squad
+            qualified, then scratched the next round (Hy-Tek only). The swim itself stands.
     """
 
     meet: Meet
@@ -316,6 +318,7 @@ class MeetResult:
     converted_seed_time: Time | None = None
     converted_seed_course: Course | None = None
     backup_times: tuple[Time, ...] = ()
+    scratched_final: bool = False
 
     def __repr__(self) -> str:
         return (
@@ -405,7 +408,8 @@ class RelaySwim(Swim):
         order: Leg sequence or alternate order.
         time: Time swum on this specific leg, or None.
         status: The leg's result status.
-        takeoff_time: Takeoff reaction time in hundredths of a second.
+        takeoff_time: Takeoff in hundredths of a second after the previous swimmer's
+            touch, negative if early. For the lead-off swimmer, the reaction to the start.
         course: Course code (derived or stored).
         swimmer_age_class: Coded age class at the time of the swim.
         citizenship: Citizenship or country code.
@@ -445,10 +449,10 @@ class RelaySwim(Swim):
         leg_number = _LEG_NUMBERS.get(self.order)
         if leg_number is not None:
             return relay_event.leg_event(leg_number)
-        # Free relay alternates swum event is well-defined; medley alternates are not.
-        if relay_event.stroke is Stroke.FREESTYLE_RELAY:
-            return relay_event.leg_event(1)
-        return None
+        # An alternate's event is well-defined unless the legs differ (a medley relay).
+        if relay_event.stroke is Stroke.MEDLEY_RELAY:
+            return None
+        return relay_event.leg_event(1)
 
     @property
     def splits(self) -> list[Split]:

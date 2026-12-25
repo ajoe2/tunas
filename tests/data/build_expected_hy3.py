@@ -27,9 +27,10 @@ _STATUS = {
     "Q": ("DQ", True),
     "D": ("DNF", False),
     "F": ("NS", False),
-    "R": ("SCR", False),
-    "S": ("EXHIBITION", True),
+    "R": ("NS", False),
+    "S": ("OK", True),
 }
+_SESSION = {"P": "PRELIMS", "S": "SEMI_FINALS", "F": "FINALS"}
 _FILETYPE = {"07": "MEET_RESULTS", "04": "MERGED_RESULTS", "17": "CLUB_TIMES_EXPORT"}
 _LSC = {"PC": "PACIFIC"}
 _LEG_ORDER = {"1": "LEG_1", "2": "LEG_2", "3": "LEG_3", "4": "LEG_4"}
@@ -136,7 +137,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
             course = _COURSE.get(fld(line, 99, 1))
             if course:
                 meet["course"] = course
-            sanction = fld(line, 109, 8)
+            sanction = fld(line, 109, 17)
             if sanction:
                 meet["sanction_number"] = sanction
 
@@ -157,7 +158,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
 
         elif t == "C3":
             if club is not None:
-                club["email"] = fld(line, 93, 30) or None
+                club["email"] = fld(line, 93, 36) or None
 
         elif t == "D1":
             number = fld(line, 4, 5)
@@ -210,7 +211,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 current_swim = current_relay = None
                 last_leaf = None
                 continue
-            course = _COURSE.get(fld(line, 12, 1))
+            course = _COURSE.get(fld(line, 12, 1)) or meet["course"]
             event = event_name(entry["dist"], entry["stroke"], course, relay=False)
             if event is None or entry["event_sex"] is None:
                 warnings[("E2", "event", "UNKNOWN_CODE", "SKIPPED")] += 1
@@ -224,9 +225,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 "event_min_age": entry["event_min_age"],
                 "event_max_age": entry["event_max_age"],
                 "event_number": entry["event_number"],
-                "session": {"P": "PRELIMS", "F": "FINALS", "S": "SWIM_OFFS"}.get(
-                    fld(line, 3, 1), "FINALS"
-                ),
+                "session": _SESSION.get(fld(line, 3, 1), "FINALS"),
                 "status": status,
                 "time": time_str(fld(line, 5, 7)) if valid else None,
                 "rank": _rank(fld(line, 31, 3)),
@@ -262,7 +261,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 current_relay = current_swim = None
                 last_leaf = None
                 continue
-            course = _COURSE.get(fld(line, 12, 1))
+            course = _COURSE.get(fld(line, 12, 1)) or meet["course"]
             event = event_name(entry["dist"], entry["stroke"], course, relay=True)
             if event is None or entry["event_sex"] is None:
                 warnings[("F2", "event", "UNKNOWN_CODE", "SKIPPED")] += 1
@@ -277,9 +276,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 "event_max_age": entry["event_max_age"],
                 "event_number": entry["event_number"],
                 "relay_letter": entry["relay_letter"],
-                "session": {"P": "PRELIMS", "F": "FINALS", "S": "SWIM_OFFS"}.get(
-                    fld(line, 3, 1), "FINALS"
-                ),
+                "session": _SESSION.get(fld(line, 3, 1), "FINALS"),
                 "status": status,
                 "time": time_str(fld(line, 6, 6)) if valid else None,
                 "rank": _rank(fld(line, 31, 3)),
@@ -321,11 +318,10 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
             if target is None:
                 warnings[("G1", None, "ORPHANED", "SKIPPED")] += 1
                 continue
-            for slot in range(11):
-                start = 3 + slot * 11
-                block = line[start - 1 : start - 1 + 11]
-                if not block.strip():
-                    continue
+            blocks = [line[s - 1 : s + 10] for s in range(3, 124, 11)]
+            blocks = [b for b in blocks if b.strip()]
+            race = int((current_swim or current_relay)["event"].split("_")[1])
+            for block in blocks:
                 counter = block[1:3].strip()
                 if not counter.isdigit():
                     warnings[("G1", "split_distance", "MALFORMED", "RECOVERED")] += 1
@@ -333,11 +329,14 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 val = cs(block[3:11])
                 if val is None:
                     continue  # blank / 0.00 placeholder
+                # Every swim here fits on one line and counts 25s. The pads missed some
+                # touches, but the last block is always the finish.
+                distance = race if block is blocks[-1] else int(counter) * 25
                 if val == "BAD":
                     warnings[("G1", "split_time", "MALFORMED", "RECOVERED")] += 1
-                    target.append({"distance": int(counter) * 25, "time": None})
+                    target.append({"distance": distance, "time": None})
                 else:
-                    target.append({"distance": int(counter) * 25, "time": time_str(block[3:11])})
+                    target.append({"distance": distance, "time": time_str(block[3:11])})
                 splits_parsed += 1
 
         elif t in ("H1", "H2"):
@@ -348,7 +347,7 @@ def build() -> dict:  # noqa: C901 — mirrors the parser's record state machine
                 if last_leaf == "relay"
                 else None
             )
-            text = fld(line, 5, 48)
+            text = fld(line, 5, 124)
             if result is not None and text:
                 result["dq_reason"] = (
                     f"{result['dq_reason']} {text}".strip() if result["dq_reason"] else text

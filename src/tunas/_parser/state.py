@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from tunas._parser.fields import Record
-from tunas.enums import Course, Session, Sex, Stroke
+from tunas.enums import Course, RelayLegOrder, ResultStatus, Session, Sex, Stroke
 from tunas.geography import LSC
-from tunas.models import Club, IndividualSwim, Meet, Relay, RelaySwim, Swimmer
+from tunas.models import Club, IndividualSwim, Meet, MeetResult, Relay, RelaySwim, Swimmer
 from tunas.time import Time
 
 __all__ = [
@@ -15,6 +15,7 @@ __all__ = [
     "ParserState",
     "Hy3Entry",
     "Hy3RelayEntry",
+    "Hy3Split",
     "Hy3State",
 ]
 
@@ -76,7 +77,7 @@ class _Hy3EntryBase:
     seed_course: Course | None
     converted_seed_time: Time | None
     converted_seed_course: Course | None
-    record: Record  # the entry line, for diagnostics if it is emitted unswum
+    record: Record  # the entry line: diagnostics, points, and the flags its result needs
 
 
 @dataclass
@@ -94,6 +95,16 @@ class Hy3RelayEntry(_Hy3EntryBase):
 
 
 @dataclass
+class Hy3Split:
+    """One `G1` slot, held until the swim's last slot tells what a counter unit is worth."""
+
+    record: Record
+    counter: int
+    recorded: bool  # False for a `0.00` placeholder
+    time: Time | ResultStatus | None  # None for a placeholder or a malformed time
+
+
+@dataclass
 class Hy3State:
     """Mutable assembly state for the current `.hy3` meet."""
 
@@ -108,7 +119,12 @@ class Hy3State:
     pending_relay_entry: Hy3RelayEntry | None = None
     current_individual_swim: IndividualSwim | None = None
     current_relay: Relay | None = None
+    # The current relay's takeoff times (from its `F2`), for the `F3` legs that follow.
+    relay_takeoffs: dict[RelayLegOrder, int] = field(default_factory=dict)
     last_result_kind: str | None = None  # "individual" | "relay"
+    pending_splits: list[Hy3Split] = field(default_factory=list)
+    # The result holding each entry's points, keyed by club, competitor and event.
+    scored: dict[tuple[object, ...], MeetResult] = field(default_factory=dict)
 
     @property
     def attached_club(self) -> Club | None:

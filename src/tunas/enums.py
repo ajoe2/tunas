@@ -42,7 +42,7 @@ class Sex(StrEnum):
 
 
 class Stroke(StrEnum):
-    """SDIF STROKE Code 012."""
+    """SDIF STROKE Code 012, plus the single-stroke relays, which only Hy-Tek codes."""
 
     FREESTYLE = "1"
     BACKSTROKE = "2"
@@ -51,6 +51,9 @@ class Stroke(StrEnum):
     INDIVIDUAL_MEDLEY = "5"
     FREESTYLE_RELAY = "6"
     MEDLEY_RELAY = "7"
+    BACKSTROKE_RELAY = "2R"  # Hy-Tek only, as are the next two
+    BREASTSTROKE_RELAY = "3R"
+    BUTTERFLY_RELAY = "4R"
 
     def display(self) -> str:
         """Human-readable stroke name (e.g. ``"Free Relay"``, ``"IM"``)."""
@@ -65,6 +68,9 @@ _STROKE_DISPLAY: dict[Stroke, str] = {
     Stroke.INDIVIDUAL_MEDLEY: "IM",
     Stroke.FREESTYLE_RELAY: "Free Relay",
     Stroke.MEDLEY_RELAY: "Medley Relay",
+    Stroke.BACKSTROKE_RELAY: "Back Relay",
+    Stroke.BREASTSTROKE_RELAY: "Breast Relay",
+    Stroke.BUTTERFLY_RELAY: "Fly Relay",
 }
 
 
@@ -81,9 +87,14 @@ class Course(StrEnum):
 
 
 class Session(StrEnum):
-    """Which session a swim belongs to."""
+    """Which session a swim belongs to.
+
+    The values are SDIF's session codes. SDIF has none for a semi-final, so
+    ``SEMI_FINALS`` only comes from :func:`~tunas.read_hy3`.
+    """
 
     PRELIMS = "P"
+    SEMI_FINALS = "SF"
     FINALS = "F"
     SWIM_OFFS = "S"
 
@@ -202,16 +213,16 @@ class SplitType(StrEnum):
 class ResultStatus(StrEnum):
     """Outcome of a swim.
 
-    ``OK`` denotes an official, recorded time. The others are non-time outcomes
-    whose ``time`` is ``None`` (except course-``X`` disqualifications, which
-    retain a recorded time). ``ENTERED`` marks an entry that has not been swum
-    (entries / psych-sheet files): it has no ``time`` and no ``session``, and its
-    ``seed_time`` is the entry time.
+    ``OK`` denotes an official, recorded time, and ``EXHIBITION`` one that does not
+    score. The others are non-time outcomes whose ``time`` is ``None`` (except
+    disqualifications, which can retain a recorded time). ``ENTERED`` marks an entry
+    that has not been swum (entries / psych-sheet files): it has no ``time`` and no
+    ``session``, and its ``seed_time`` is the entry time.
     """
 
     OK = "OK"
     NT = "NT"  # No Time
-    NS = "NS"  # No Swim
+    NS = "NS"  # No Swim (no-show, or a declared false start)
     DNF = "DNF"  # Did Not Finish
     DQ = "DQ"  # Disqualified
     SCR = "SCR"  # Scratch
@@ -280,7 +291,7 @@ class Hy3FileType(StrEnum):
     entries files (`MERGED_ENTRIES`, `MEET_ENTRIES`) carry seeded entries only,
     which :func:`~tunas.read_hy3` returns as ``ResultStatus.ENTERED`` swims. The
     code is informational — the reader classifies each entry by whether a result
-    record follows it, not by this header.
+    follows it, not by this header.
     """
 
     MERGED_ENTRIES = "01"  # "Merge Meet Entries" — Meet Manager whole-meet entries export

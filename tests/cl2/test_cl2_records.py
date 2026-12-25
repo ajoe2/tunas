@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 
+import pytest
 from conftest import A0, B1, C1, Z0, d0, e0, f0, g0, parse_lines, rec
 
 from tunas import (
@@ -257,6 +258,47 @@ def test_e0_relay_result() -> None:
     assert relay.event is Event.FREE_200_RELAY_SCY
     assert relay.total_age == 56
     assert relay.time is not None
+
+
+@pytest.mark.parametrize(
+    ("points", "hundredths", "expected"),
+    [
+        (" 18.", "50", 18.5),  # Hy-Tek: the field ends at the decimal point
+        ("  7.", "00", 7.0),
+        ("  7.", "", 7.0),
+        ("  0.", "50", 0.5),  # two tied for the last point
+        (" 5.5", "", 5.5),  # other software
+        ("   7", " 0", 7.0),
+        ("", "", None),
+    ],
+)
+def test_points_keep_their_fraction(points: str, hundredths: str, expected: float | None) -> None:
+    def scored(line: str, column: int) -> str:
+        fields = {column: points.rjust(4), 151: hundredths.ljust(2)}
+        for start, text in fields.items():
+            line = line[: start - 1] + text + line[start - 1 + len(text) :]
+        return line
+
+    lines = [A0, B1, C1, scored(d0(), 139), scored(e0(), 96), f0(), Z0]
+    individual, relay = parse_lines(lines).meets[0].results
+    assert individual.points == expected
+    assert relay.points == expected
+
+
+@pytest.mark.parametrize(
+    ("stroke", "event", "first_leg"),
+    [
+        ("1", Event.FREE_200_RELAY_SCY, Event.FREE_50_SCY),
+        ("2", Event.BACK_200_RELAY_SCY, Event.BACK_50_SCY),
+        ("3", Event.BREAST_200_RELAY_SCY, Event.BREAST_50_SCY),
+        ("4", Event.FLY_200_RELAY_SCY, Event.FLY_50_SCY),
+        ("5", Event.MEDLEY_200_RELAY_SCY, Event.BACK_50_SCY),
+    ],
+)
+def test_e0_individual_stroke_code_is_a_relay(stroke: str, event: Event, first_leg: Event) -> None:
+    (relay,) = parse_lines([A0, B1, C1, e0(stroke=stroke), f0(), Z0]).meets[0].relays
+    assert relay.event is event
+    assert relay.legs[0].event is first_leg
 
 
 def test_e0_relay_dq() -> None:

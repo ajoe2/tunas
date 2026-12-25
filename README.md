@@ -102,7 +102,7 @@ for archive in read_cl2("messy/"):
 ## Features
 
 - **SDIF v3**: every meet-results record (`A0`–`G0`, `Z0`), including relays, alternates, and splits; `D1`–`D3` fill optional PII fields.
-- **Hy-Tek `.hy3`**: the reverse-engineered results format (confirmed fields only), adding DQ codes/reasons, converted seeds, and sanction numbers.
+- **Hy-Tek `.hy3`**: the reverse-engineered results format (confirmed fields only), adding DQ codes/reasons, semi-finals, exhibition swims, scratched finals, converted seeds, and sanction numbers.
 - **Entries / psych sheets**: `.hy3` and `.cl2`/`.sd3` entries files yield `ResultStatus.ENTERED` swims with seed times.
 - **No data loss**: scratches, DQs, and no-shows are kept; missing optional fields become `None`; warnings carry the raw line.
 - **Robust decoding**: CP-1252 by default; tolerates BOMs, short/long lines, and mixed line endings.

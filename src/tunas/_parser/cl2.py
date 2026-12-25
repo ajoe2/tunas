@@ -86,6 +86,18 @@ _AFFIRMATIVE = {"Y", "T", "1"}
 _D0_COURSE_COLS = [124, 106, 115, 97]
 _E0_COURSE_COLS = [81, 63, 72, 54]
 
+# Some Hy-Tek versions write a relay's individual stroke code (`1` for a free relay).
+_RELAY_STROKES: dict[Stroke | None, Stroke] = {
+    Stroke.FREESTYLE: Stroke.FREESTYLE_RELAY,
+    Stroke.BACKSTROKE: Stroke.BACKSTROKE_RELAY,
+    Stroke.BREASTSTROKE: Stroke.BREASTSTROKE_RELAY,
+    Stroke.BUTTERFLY: Stroke.BUTTERFLY_RELAY,
+    Stroke.INDIVIDUAL_MEDLEY: Stroke.MEDLEY_RELAY,
+}
+
+# D0/E0 columns of the points' hundredths (Hy-Tek only; see `_points`).
+_POINT_HUNDREDTHS_COL = 151
+
 # G0 split layout: ten 8-char split-time slots starting at column 64.
 _SPLITS_PER_RECORD = 10
 _SPLIT_WIDTH = 8
@@ -739,7 +751,6 @@ class _Cl2Engine(_BaseEngine):
             if cols.place is not None
             else None
         )
-        points = decimal_value(rec.raw(cols.points, 4))[1] if cols.points is not None else None
         return _SessionResult(
             session=cols.session,
             status=status,
@@ -747,8 +758,17 @@ class _Cl2Engine(_BaseEngine):
             heat=self._opt_int(rec, cols.heat, 2) if cols.heat else None,
             lane=self._opt_int(rec, cols.lane, 2) if cols.lane else None,
             rank=rank,
-            points=points,
+            points=self._points(rec, cols.points) if cols.points is not None else None,
         )
+
+    def _points(self, rec: Record, col: int) -> float | None:
+        """Parse a points field. Hy-Tek writes `4.5` as `  4.`, with the `50` further along."""
+        raw = rec.raw(col, 4)
+        points = decimal_value(raw)[1]
+        hundredths = rec.raw(_POINT_HUNDREDTHS_COL, 2)
+        if points is not None and raw.endswith(".") and hundredths.isdigit():
+            points += int(hundredths) / 100
+        return points
 
     def _event_course(
         self, rec: Record, positions: list[int], default: Course | None
@@ -841,6 +861,7 @@ class _Cl2Engine(_BaseEngine):
         esex = code_value(rec.raw(21, 1), Sex)[1]
         dist = int_value(rec.raw(22, 4))[1]
         stroke = code_value(rec.raw(26, 1), Stroke)[1]
+        stroke = _RELAY_STROKES.get(stroke, stroke)
         eage_tag, emin, emax = event_age_value(rec.raw(31, 4))
         # As for D0: an E0 with no time in any session is an entered relay.
         has_result = any(rec.raw(cols.time, 8).strip() for cols in _RELAY_SESSIONS)
